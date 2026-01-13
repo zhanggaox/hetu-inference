@@ -1,0 +1,1 @@
+docker run -id --name m7s -p 1935:1935 -p 6000:6000 -p 18080:8080 -p 554:554 -p 50053:50051 -p 5060:5060/udp -p 19000:9000 -v /home/hetu/service/inference/monibuca:/etc/monibuca langhuihui/monibuca:v5

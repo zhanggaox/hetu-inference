@@ -1,0 +1,8 @@
+# m7s 命令
+docker load -i m7s.tar
+docker tag [imageID] langhuihui/monibuca:v5
+docker run -id --name m7s -p 1935:1935 -p 6000:6000 -p 18080:8080 -p 554:554 -p 50053:50051 -p 5060:5060/udp -p 19000:9000 -v /home/hetu/inference/monibuca:/etc/monibuca langhuihui/monibuca:v5
+
+#cuda 命令
+docker load -i cuda.tar
+docker tag [imageID] nvidia/cuda:11.8.0-runtime-ubuntu22.04

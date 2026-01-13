@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.ai.mapper.SceneMapper">
+
+    <select id="getModelVersionIdListBySceneId" resultType="java.lang.Long">
+        SELECT
+            mv.mv_id
+        FROM ai_scene s
+                 LEFT JOIN ai_scene_ability sa ON s.scene_id = sa.scene_id
+                 LEFT JOIN ai_ability ab ON sa.ability_id = ab.ability_id
+                 LEFT JOIN ai_ability_server aas ON ab.ability_id = aas.ability_id
+                 LEFT JOIN ai_server sv ON aas.server_id = sv.server_id
+                 LEFT JOIN ai_server_label `ssl` ON sv.server_id = `ssl`.server_id
+                 LEFT JOIN ai_label l ON ssl.label_id = l.label_id
+                 LEFT JOIN ai_model m ON l.model_id = m.model_id
+                 LEFT JOIN ai_model_version mv ON m.model_id = mv.model_id
+
+        WHERE s.scene_id = #{sceneId} and mv.enable = 1
+        ORDER BY s.scene_id, ab.ability_id, sv.server_id, l.label_id, m.model_id, mv.mv_id;
+    </select>
+</mapper>

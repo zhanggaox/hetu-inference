@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <parent>
+        <artifactId>hetu-inference</artifactId>
+        <groupId>org.dromara</groupId>
+        <version>${revision}</version>
+    </parent>
+    <modelVersion>4.0.0</modelVersion>
+
+    <modules>
+        <module>inference-common-bom</module>
+        <module>inference-common-social</module>
+        <module>inference-common-core</module>
+        <module>inference-common-doc</module>
+        <module>inference-common-excel</module>
+        <module>inference-common-idempotent</module>
+        <module>inference-common-job</module>
+        <module>inference-common-log</module>
+        <module>inference-common-mail</module>
+        <module>inference-common-mybatis</module>
+        <module>inference-common-oss</module>
+        <module>inference-common-ratelimiter</module>
+        <module>inference-common-redis</module>
+        <module>inference-common-satoken</module>
+        <module>inference-common-security</module>
+        <module>inference-common-sms</module>
+        <module>inference-common-web</module>
+        <module>inference-common-translation</module>
+        <module>inference-common-sensitive</module>
+        <module>inference-common-json</module>
+        <module>inference-common-encrypt</module>
+        <module>inference-common-tenant</module>
+        <module>inference-common-websocket</module>
+        <module>inference-common-sse</module>
+        <module>inference-common-m7s</module>
+    </modules>
+
+    <artifactId>inference-common</artifactId>
+    <packaging>pom</packaging>
+
+    <description>
+        common 通用模块
+    </description>
+
+</project>

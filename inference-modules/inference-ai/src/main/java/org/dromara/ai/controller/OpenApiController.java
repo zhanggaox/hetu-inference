@@ -1,0 +1,176 @@
+package org.dromara.ai.controller;
+
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.codec.Base64;
+import lombok.RequiredArgsConstructor;
+import org.dromara.ai.config.EngineProperties;
+import org.dromara.ai.domain.bo.*;
+import org.dromara.ai.domain.vo.*;
+import org.dromara.ai.enumeration.SceneStatus;
+import org.dromara.ai.service.*;
+import org.dromara.common.core.domain.R;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.io.File;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * 开放API
+ *
+ * @author zhanggaoxue
+ * @since 2025-09-18  16:05:03
+ */
+@RequiredArgsConstructor
+@RestController
+@RequestMapping("/open-api")
+public class OpenApiController {
+    private final ICameraService cameraService;
+    private final ISceneService sceneService;
+    private final IChannelService channelService;
+    private final EngineProperties engineProperties;
+    private final IImageProcessingTaskService taskService;
+    private final IWrongImageService wrongImageService;
+
+    /**
+     * 查询一体机信息
+     */
+    @GetMapping("/engine-info")
+    public R<EngineInfoVo> queryEngineInfo() {
+        return R.ok(EngineInfoVo.builder().engineId(engineProperties.getId()).engineName(engineProperties.getName()).build());
+    }
+
+
+    /**
+     * 配置摄像头
+     */
+    @PostMapping("/camera/config")
+    public R<CameraVo> configCamera(@Validated @RequestBody CameraConfigBo bo) {
+        bo.getCameraList().forEach(cameraService::saveOrUpdateCamera);
+        return R.ok();
+    }
+
+    /**
+     * 修改视频流地址
+     */
+    @PostMapping("/camera/update-stream-url")
+    public R<Void> updateCameraSteamUrl(@RequestBody UpdateCameraVideoBo bo) {
+        bo.getCameraList().forEach(item -> {
+            CameraVo camera = cameraService.getCameraById(item.getCameraId());
+            camera.setStreamUrl(item.getStreamUrl());
+            CameraBo cameraBo = BeanUtil.copyProperties(camera, CameraBo.class);
+            cameraBo.setEnable(true);
+            cameraService.saveOrUpdateCamera(cameraBo);
+        });
+        return R.ok();
+    }
+
+    /**
+     * 批量配置摄像头场景
+     */
+    @PostMapping("/camera/batch-config-scenes")
+    public R<Void> batchConfigCameraScenes(@RequestBody CameraBatchConfigSceneBo bo) {
+        bo.getCameraIdList().forEach(cameraId -> cameraService.saveCameraScenes(cameraId, bo.getSceneIdList()));
+        return R.ok();
+    }
+
+    /**
+     * 查看所有场景信息
+     */
+    @GetMapping("/scenes/list")
+    public R<QueryAllScenesVo> scenes() {
+        SceneBo bo = new SceneBo();
+        bo.setStatus(SceneStatus.ENABLE);
+
+        List<ScenesDataVo> scenes = sceneService.queryList(bo)
+            .stream()
+            .map(m -> ScenesDataVo.builder().sceneId(m.getSceneId()).sceneName(m.getName()).build())
+            .collect(Collectors.toList());
+
+        return R.ok(QueryAllScenesVo.builder().engineId(engineProperties.getId()).scenes(scenes).build());
+    }
+
+    /**
+     * 查询设备配置的能力集
+     */
+    @GetMapping("/scenes/{cameraId}")
+    public List<QueryCameraScenesVo> querySceneByCamera(@PathVariable String cameraId) {
+        List<SceneVo> sceneVos = sceneService.getEnableScenesByCameraId(cameraId);
+
+        if (sceneVos.isEmpty()) {
+            return null;
+        }
+
+        List<ScenesDataVo> data = sceneVos.stream().map(m -> ScenesDataVo.builder().sceneId(m.getSceneId()).sceneName(m.getName()).build()).toList();
+
+        return sceneVos.stream()
+            .map(m -> QueryCameraScenesVo.builder()
+                .cameraId(cameraId)
+                .scenes(data)
+                .build())
+            .collect(Collectors.toList());
+    }
+
+    /**
+     * 查询支持的通道
+     */
+    @GetMapping("/channel/list")
+    public R<List<QueryChannelsVo>> queryChannels() {
+        List<QueryChannelsVo> list = channelService.selectChannelList();
+        return R.ok(list);
+    }
+
+    /**
+     * 视频通道接入配置
+     */
+    @PostMapping("/channel/config")
+    public R<ChannelConfigVo> channelConfig(@Validated @RequestBody ChannelConfigBo bo) {
+        ChannelConfigVo vo = channelService.channelConfig(bo);
+        return R.ok(vo);
+    }
+
+    /**
+     * 视频点播取消
+     */
+    @PostMapping("/channel/cancel/{channelId}")
+    public R<Void> channelCancel(@PathVariable Long channelId) {
+        channelService.channelCancel(channelId);
+        return R.ok();
+    }
+
+    /**
+     * 通用图片处理(需要先配置摄像头)
+     */
+    @PostMapping("/images/processing")
+    public R<Void> startProcessing(@RequestBody CreateImageProcessingBo request) {
+        taskService.createTask(request);
+        return R.ok();
+    }
+
+    /**
+     * 对比图片处理(需要先配置摄像头)
+     */
+    @PostMapping("/images/comparison-processing")
+    public R<Void> comparisonProcessing(@RequestBody CreateImageProcessingBo request) {
+        taskService.createComparisonTask(request);
+        return R.ok();
+    }
+
+    /**
+     * 启停分析
+     */
+    @GetMapping("/camera/enable")
+    public R<Boolean> enableCamera(@RequestParam String cameraId, @RequestParam Boolean enable) {
+        return R.ok(cameraService.updateCameraEnable(cameraId, enable));
+    }
+
+    /**
+     * 推送错误图片
+     */
+    @PostMapping("/push-wrong-image")
+    public R<Void> pushWrongImage(@RequestBody PushWrongImageBo bo) {
+        wrongImageService.pushImage(bo);
+        return R.ok();
+    }
+}

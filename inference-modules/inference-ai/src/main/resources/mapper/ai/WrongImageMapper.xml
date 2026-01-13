@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.dromara.ai.mapper.WrongImageMapper">
+
+    <resultMap id="wrongImageVoMap" type="org.dromara.ai.domain.vo.WrongImageVo">
+        <id column="wi_id" property="wrongImageId"/>
+        <result column="image_name" property="imageName"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="image_url" property="imageUrl"/>
+        <result column="scene_id_list" property="sceneIdList" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
+        <result column="model_version_id_list" property="modelVersionIdList" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
+    </resultMap>
+    <select id="listPage" resultMap="wrongImageVoMap">
+        SELECT
+        awi.wi_id,
+        awi.image_oss_id,
+        awi.image_name,
+        awi.scene_id_list,
+        awi.model_version_id_list,
+        so.url as image_url,
+        awi.create_time,
+        awi.update_time
+        FROM ai_wrong_image  awi left join sys_oss so
+        on awi.image_oss_id = so.oss_id
+        <where>
+            <if test="bo.startTime != null">
+                AND awi.create_time >= #{bo.startTime}
+            </if>
+            <if test="bo.endTime != null">
+                AND awi.create_time &lt;= #{bo.endTime}
+            </if>
+
+            <if test="bo.imageName != null and bo.imageName != ''">
+                AND awi.image_name LIKE CONCAT('%', #{bo.imageName}, '%')
+            </if>
+
+
+            <if test="bo.modelVersionId != null">
+                AND JSON_CONTAINS(model_version_id_list, CAST(#{bo.modelVersionId} AS JSON))
+            </if>
+
+
+            <if test="bo.sceneId != null">
+                AND JSON_CONTAINS(scene_id_list, CAST(#{bo.sceneId} AS JSON))
+            </if>
+        </where>
+        ORDER BY awi.create_time DESC
+    </select>
+
+    <select id="list" resultMap="wrongImageVoMap">
+        SELECT
+        so.file_name as image_url
+        FROM ai_wrong_image  awi left join sys_oss so
+        on awi.image_oss_id = so.oss_id
+        <where>
+            <if test="bo.startTime != null">
+                AND awi.create_time >= #{bo.startTime}
+            </if>
+            <if test="bo.endTime != null">
+                AND awi.create_time &lt;= #{bo.endTime}
+            </if>
+            <if test="bo.imageName != null and bo.imageName != ''">
+                AND awi.image_name LIKE CONCAT('%', #{bo.imageName}, '%')
+            </if>
+            <if test="bo.modelVersionId != null">
+                AND JSON_CONTAINS(model_version_id_list, CAST(#{bo.modelVersionId} AS JSON))
+            </if>
+            <if test="bo.sceneId != null">
+                AND JSON_CONTAINS(scene_id_list, CAST(#{bo.sceneId} AS JSON))
+            </if>
+        </where>
+    </select>
+</mapper>
