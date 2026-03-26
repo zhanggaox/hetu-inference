@@ -2,7 +2,7 @@ package org.dromara.ai.util;
 
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.ai.constant.InferenceConstant;
+import org.dromara.common.oss.constant.InferenceConstant;
 import org.dromara.common.oss.core.OssClient;
 import org.dromara.common.oss.factory.OssFactory;
 

@@ -3,6 +3,7 @@ package org.dromara.ai.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.ai.domain.VideoProcessingTask;
+import org.dromara.ai.domain.bo.CreateVideoFileProcessingBo;
 import org.dromara.ai.domain.vo.CameraVo;
 import org.dromara.ai.domain.vo.VideoProcessingTaskVo;
 import org.dromara.ai.mapper.VideoProcessingTaskMapper;
@@ -71,7 +72,7 @@ public class VideoProcessingTaskServiceImpl implements IVideoProcessingTaskServi
     /**
      * 处理视频任务
      *
-     * @param taskId  任务ID
+     * @param taskId 任务ID
      */
     @Override
     public void processTask(Long taskId) {
@@ -80,7 +81,7 @@ public class VideoProcessingTaskServiceImpl implements IVideoProcessingTaskServi
             CameraVo camera = cameraService.getCameraById(task.getCameraId());
 
             try {
-                algorithmService.processVideo(task.getVTaskId(), task.getCameraId(), camera.getStreamUrl());
+                algorithmService.processVideoStream(task.getVTaskId(), task.getCameraId(), camera.getStreamUrl());
             } catch (Exception e) {
                 log.error("处理视频流分析任务时发生异常: taskId={}", taskId, e);
                 throw e;
@@ -117,5 +118,25 @@ public class VideoProcessingTaskServiceImpl implements IVideoProcessingTaskServi
             algorithmService.stopProcessVideo(task.getVTaskId());
             baseMapper.deleteById(task);
         });
+    }
+
+    @Override
+    public void deleteTasksById(Long taskId) {
+        baseMapper.deleteById(taskId);
+    }
+
+    @Override
+    public VideoProcessingTask createVideoFileProcessingTask(CreateVideoFileProcessingBo bo) {
+
+        VideoProcessingTask task = new VideoProcessingTask();
+        task.setCameraId(bo.getCameraId());
+        task.setFileUrl(bo.getFileUrl());
+        task.setBatchTaskItemId(bo.getBatchTaskItemId());
+        baseMapper.insert(task);
+
+
+        algorithmService.processVideoFile(task.getVTaskId(), task.getCameraId(), task.getFileUrl(), bo.getBatchTaskItemId());
+
+        return task;
     }
 }

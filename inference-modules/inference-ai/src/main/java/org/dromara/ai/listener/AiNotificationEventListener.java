@@ -4,7 +4,7 @@ import cn.hutool.core.date.DateUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.ai.constant.InferenceConstant;
+import org.dromara.common.oss.constant.InferenceConstant;
 import org.dromara.ai.domain.ImageProcessingTask;
 import org.dromara.ai.domain.MinioStorage;
 import org.dromara.ai.domain.VideoTaskLog;
@@ -15,16 +15,17 @@ import org.dromara.ai.enumeration.ImageTaskStatus;
 import org.dromara.ai.event.AiImageNotificationEvent;
 import org.dromara.ai.event.AiVideoNotificationEvent;
 import org.dromara.ai.mapper.ImageProcessingTaskMapper;
+import org.dromara.ai.plugin.PluginManager;
 import org.dromara.ai.service.IAsyncNotificationService;
 import org.dromara.ai.service.ICameraService;
 import org.dromara.ai.service.IMinioService;
+import org.dromara.ai.service.ISceneService;
 import org.dromara.ai.service.IVideoTaskLogService;
 import org.dromara.ai.service.impl.MergeDrawResultService;
 import org.dromara.ai.util.MinioUrlParserUtils;
 import org.dromara.common.json.utils.JsonUtils;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
-import org.springframework.stereotype.Component;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -39,8 +40,8 @@ import java.util.stream.Collectors;
  * @author zhanggaoxue
  * @since 2025-10-20  14:32:43
  */
+@Deprecated
 @Slf4j
-@Component
 @RequiredArgsConstructor
 public class AiNotificationEventListener {
     private final ICameraService cameraService;
@@ -49,6 +50,8 @@ public class AiNotificationEventListener {
     private final MergeDrawResultService mergeDrawResultService;
     private final IVideoTaskLogService videoTaskLogService;
     private final ImageProcessingTaskMapper imageProcessingTaskMapper;
+    private final ISceneService sceneService;
+    private final PluginManager pluginManager;
 
 
     @Async
@@ -79,9 +82,14 @@ public class AiNotificationEventListener {
                 comparisonImage = createBlankImage(640, 480);
             }
 
-            BufferedImage processedImage = mergeDrawResultService.drawBounding(comparisonImage, analysisResult, Boolean.TRUE.equals(camera.getIsPoly()), Boolean.TRUE.equals(camera.getIsMask()));
+            BufferedImage processedImage = mergeDrawResultService.drawBounding(
+                comparisonImage,
+                analysisResult,
+                Boolean.TRUE.equals(camera.getIsPoly()),
+                Boolean.TRUE.equals(camera.getIsMask()),
+                true);
 
-            String processedFileName = analysisResult.getTraceId() + "_" + analysisResult.getFrameId() + ".jpg";
+            String processedFileName = analysisResult.getTaskId() + "_" + analysisResult.getFrameId() + ".jpg";
 
             String processedImageUrl = uploadImageToMinio(
                 InferenceConstant.PROCESSED_MINIO_KEY,
@@ -111,36 +119,36 @@ public class AiNotificationEventListener {
                 );
 
             if (analysisResult.getPolys() != null)
-            result.setPolys(
-                analysisResult.getPolys().stream()
-                    .map(poly -> {
-                        // 根据摄像头ID、class_id查找对应的服务
-                        return AlgorithmResultVo.Polygon.builder()
-                            .points(poly.getPoints().stream().map(point -> AlgorithmResultVo.Point.builder().x(point.getX()).y(point.getY()).build()).collect(Collectors.toList()))
-                            .confidence(poly.getConfidence())
-                            .classId(poly.getClassId())
-                            .className(poly.getClassName())
-                            .sceneId(poly.getSceneId())
-                            .build();
-                    }).collect(Collectors.toList())
-            );
+                result.setPolys(
+                    analysisResult.getPolys().stream()
+                        .map(poly -> {
+                            // 根据摄像头ID、class_id查找对应的服务
+                            return AlgorithmResultVo.Polygon.builder()
+                                .points(poly.getPoints().stream().map(point -> AlgorithmResultVo.Point.builder().x(point.getX()).y(point.getY()).build()).collect(Collectors.toList()))
+                                .confidence(poly.getConfidence())
+                                .classId(poly.getClassId())
+                                .className(poly.getClassName())
+                                .sceneId(poly.getSceneId())
+                                .build();
+                        }).collect(Collectors.toList())
+                );
 
             if (analysisResult.getMaskArea() != null)
-            result.setMaskArea(
-                AlgorithmResultVo.MaskAreaInfo.builder()
-                    .overallRatio(analysisResult.getMaskArea().getOverallRatio())
-                    .perClassRatios(analysisResult.getMaskArea().getPerClassRatios())
-                    .perInstanceRatios(analysisResult.getMaskArea().getPerInstanceRatios())
-                    .build()
-            );
+                result.setMaskArea(
+                    AlgorithmResultVo.MaskAreaInfo.builder()
+                        .overallRatio(analysisResult.getMaskArea().getOverallRatio())
+                        .perClassRatios(analysisResult.getMaskArea().getPerClassRatios())
+                        .perInstanceRatios(analysisResult.getMaskArea().getPerInstanceRatios())
+                        .build()
+                );
 
             if (analysisResult.getImageSize() != null)
-            result.setImageSize(
-                AlgorithmResultVo.ImageSize.builder()
-                    .width(analysisResult.getImageSize().getWidth())
-                    .height(analysisResult.getImageSize().getHeight())
-                    .build()
-            );
+                result.setImageSize(
+                    AlgorithmResultVo.ImageSize.builder()
+                        .width(analysisResult.getImageSize().getWidth())
+                        .height(analysisResult.getImageSize().getHeight())
+                        .build()
+                );
 
             task.setProcessedImageUrl(processedImageUrl);
             task.setProcessedImageName(processedFileName);
@@ -237,7 +245,8 @@ public class AiNotificationEventListener {
                         image,
                         analysisResult,
                         Boolean.TRUE.equals(camera.getIsPoly()),
-                        Boolean.TRUE.equals(camera.getIsMask()));
+                        Boolean.TRUE.equals(camera.getIsMask()),
+                        true);
 
                     // 生成文件名
                     String processedFileName = taskId + "_" + frameNumber + "_ability.jpg";
@@ -291,7 +300,7 @@ public class AiNotificationEventListener {
                                             String processedFileName, String cameraId) {
         VideoTaskLog taskLog = new VideoTaskLog();
         // 根据实际的 VideoTaskLog 结构设置字段
-        taskLog.setVTaskId(Long.valueOf(result.getTraceId()));
+        taskLog.setVTaskId(Long.valueOf(result.getTaskId()));
         taskLog.setCameraId(result.getCameraId());
         taskLog.setOriginalImageUrl(originalImageUrl);
         taskLog.setTraceabilityImageUrl(traceabilityImageUrl);
@@ -301,7 +310,7 @@ public class AiNotificationEventListener {
         taskLog.setLogTime(new Date());
 
         AlgorithmResultVo.Result analysisResult = new AlgorithmResultVo.Result();
-        analysisResult.setTaskId(Long.valueOf(result.getTraceId()));
+        analysisResult.setTaskId(Long.valueOf(result.getTaskId()));
         analysisResult.setProcessedImageUrl(processedImageUrl);
         analysisResult.setTimestamp(DateUtil.date().getTime());
         analysisResult.setCameraId(result.getCameraId());

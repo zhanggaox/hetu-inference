@@ -4,6 +4,7 @@ import org.dromara.ai.domain.bo.SceneBo;
 import org.dromara.ai.domain.bo.SceneAbilityBo;
 import org.dromara.ai.domain.vo.SceneAbilityVo;
 import org.dromara.ai.domain.vo.SceneVo;
+import org.dromara.ai.enumeration.SceneStatus;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.mybatis.core.page.PageQuery;
 
@@ -102,4 +103,18 @@ public interface ISceneService {
      * @return
      */
     List<SceneVo> getEnableScenesByCameraId(String cameraId);
+
+    /**
+     * 检查场景列表中是否存在插件化场景
+     * @param sceneIds
+     * @return
+     */
+    String existsPluginizedScenes(List<Long> sceneIds);
+
+    /**
+     * 更新场景状态
+     * @param sceneId
+     * @param sceneStatus
+     */
+    void updateStatus(Long sceneId, SceneStatus sceneStatus);
 }

@@ -4,6 +4,7 @@ import org.dromara.ai.domain.bo.ModelVersionBo;
 import org.dromara.ai.domain.vo.ModelVersionVo;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -62,7 +63,7 @@ public interface IModelVersionService {
      * @param modelVersionBo 模型版本业务对象
      * @return 结果
      */
-    ModelVersionVo insertModelVersion(ModelVersionBo modelVersionBo);
+    ModelVersionVo insertModelVersion(ModelVersionBo modelVersionBo, MultipartFile file);
 
     /**
      * 修改模型版本
@@ -70,8 +71,7 @@ public interface IModelVersionService {
      * @param modelVersionBo 模型版本业务对象
      * @return 结果
      */
-    ModelVersionVo updateModelVersion(ModelVersionBo modelVersionBo);
-
+    ModelVersionVo updateModelVersion(ModelVersionBo modelVersionBo, MultipartFile file);
     /**
      * 删除模型版本
      *

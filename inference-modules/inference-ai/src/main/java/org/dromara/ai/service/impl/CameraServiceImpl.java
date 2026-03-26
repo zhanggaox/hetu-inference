@@ -113,10 +113,19 @@ public class CameraServiceImpl implements ICameraService {
         camera.setRetryCount(0);
         camera.setMaxRetryCount(3);
 
+        if (Objects.isNull(camera.getImageRetentionDays())) {
+            camera.setImageRetentionDays(30);
+        }
+        if (Objects.isNull(camera.getPatrolInterval())) {
+            camera.setPatrolInterval(5);
+        }
+
         cameraMapper.insertOrUpdate(camera);
 
         // 如果配置了场景，则保存场景配置
         if (cameraBo.getSceneIdList() != null) {
+            // todo 如果场景存在插件，则只保留插件场景，如果有多个插件场景，则报错,只允许存在一个插件场景
+
             cameraSceneService.batchInsertCameraScene(cameraBo.getCameraId(), cameraBo.getSceneIdList());
         }
 
@@ -311,10 +320,10 @@ public class CameraServiceImpl implements ICameraService {
     }
 
     @Override
-    public Set<String> getCameraIdsByStatusAndType(CameraStatus status, AccessType accessType) {
+    public Set<String> getCameraIdsByStatusAndType(CameraStatus status, List<AccessType> accessTypeList) {
         List<CameraVo> enableCameras = cameraMapper.selectVoList(Wrappers.<Camera>lambdaQuery()
             .eq(Camera::getCameraStatus, status)
-            .eq(Camera::getAccessType, accessType));
+            .in(Camera::getAccessType, accessTypeList));
         return enableCameras.stream().map(CameraVo::getCameraId).collect(Collectors.toSet());
     }
 
@@ -365,6 +374,8 @@ public class CameraServiceImpl implements ICameraService {
         });
 
         Assert.isFalse(typeSet.contains(ModelType.CHANGE) && typeSet.size() > 1, "模型类型不一致");
+
+        // todo 如果场景存在插件，则只保留插件场景，如果有多个插件场景，则报错，只允许存在一个插件场景
 
         cameraSceneService.batchInsertCameraScene(cameraId, sceneIds);
     }

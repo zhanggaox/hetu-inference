@@ -30,7 +30,12 @@ public abstract class AbstractYoloPostprocessor implements ModelPostprocessor {
             throw new IllegalArgumentException("PostprocessContext/pre is null");
         }
 
-        float[][] det = OutputAdapter.toDetNxF(ctx.getOrtOutput());
+        // Ultralytics: agnostic_nms=true 表示“类无关 NMS”（所有类别一起抑制），false 表示按类别分组 NMS（默认）
+        boolean agnosticNms = getMetaBool(ctx, "agnostic_nms", "agnosticNms"); // 兼容：有人把 agnostic_nms 存成 nms
+        // 若模型本身已内置 NMS（end2end 导出），可通过 meta 标记跳过 NMS（仅对“已是最终框输出”的模型有效）
+        boolean builtInNms = getMetaBool(ctx, "nms", "builtInNms", "hasNms", "skipNms");
+
+        float[][] det = OutputAdapter.toDetNxF(ctx.getOrtOutput(), builtInNms);
         if (det == null || det.length == 0) {
             return empty(ctx.getPre());
         }
@@ -45,6 +50,10 @@ public abstract class AbstractYoloPostprocessor implements ModelPostprocessor {
 
         if (spec.getNumClasses() <= 0) {
             log.warn("Invalid YOLO spec numClasses: F={}, spec={}", F, spec);
+        }
+
+        if (builtInNms){
+            return processEndToEndOutput2(det, pre, ctx);
         }
 
         // 坐标是否归一化（0~1）
@@ -147,11 +156,6 @@ public abstract class AbstractYoloPostprocessor implements ModelPostprocessor {
         }
 
         // 5) NMS（仍在 model 坐标系）
-        // Ultralytics: agnostic_nms=true 表示“类无关 NMS”（所有类别一起抑制），false 表示按类别分组 NMS（默认）
-        boolean agnosticNms = getMetaBool(ctx, "agnostic_nms", "agnosticNms"); // 兼容：有人把 agnostic_nms 存成 nms
-        // 若模型本身已内置 NMS（end2end 导出），可通过 meta 标记跳过 NMS（仅对“已是最终框输出”的模型有效）
-        boolean builtInNms = getMetaBool(ctx, "nms", "builtInNms", "hasNms", "skipNms");
-
         List<OnnxInferenceResult.DetectionBox> keptModel;
         if (builtInNms) {
             keptModel = candidates; // 已是最终框，跳过 NMS
@@ -263,5 +267,158 @@ public abstract class AbstractYoloPostprocessor implements ModelPostprocessor {
             }
         }
         return false;
+    }
+
+    /**
+     * 处理端到端模型输出 [batch, num_detections, 6] 格式 [x,y,w,h,conf,classId]
+     */
+    private OnnxInferenceResult processEndToEndOutput(float[][] det, OnnxPreprocessor.PreprocessResult pre, PostprocessContext ctx) {
+        int modelW = pre.getModelWidth();
+        int modelH = pre.getModelHeight();
+        float gain = pre.getGain();
+        float padX = pre.getPadX();
+        float padY = pre.getPadY();
+
+        List<OnnxInferenceResult.DetectionBox> detections = new ArrayList<>();
+
+        for (float[] detection : det) {
+            if (detection.length < 6) continue;
+
+            float x_center = detection[0];
+            float y_center = detection[1];
+            float width = detection[2];
+            float height = detection[3];
+            float conf = detection[4];
+            float classId = detection[5];
+
+            // 检查置信度阈值
+            if (conf < ctx.getConfThres()) continue;
+
+            // 跳过填充的无效检测（如果w和h都接近0）
+            if (width <= 0 || height <= 0) continue;
+
+            // 转换中心点坐标为角点坐标
+            float x1 = x_center - width / 2.0f;
+            float y1 = y_center - height / 2.0f;
+            float x2 = x_center + width / 2.0f;
+            float y2 = y_center + height / 2.0f;
+
+            // 转换到原始图像坐标系
+            x1 = (x1 - padX) / gain;
+            y1 = (y1 - padY) / gain;
+            x2 = (x2 - padX) / gain;
+            y2 = (y2 - padY) / gain;
+
+            // 限制在图像范围内
+            x1 = clamp(x1, 0, pre.getOriginalWidth() - 1);
+            y1 = clamp(y1, 0, pre.getOriginalHeight() - 1);
+            x2 = clamp(x2, 0, pre.getOriginalWidth() - 1);
+            y2 = clamp(y2, 0, pre.getOriginalHeight() - 1);
+
+            if (x2 <= x1 || y2 <= y1) continue;
+
+            OnnxInferenceResult.DetectionBox box = new OnnxInferenceResult.DetectionBox(
+                x1, y1, x2, y2, conf, (int) classId
+            );
+            detections.add(box);
+        }
+
+        // 按置信度排序
+        detections.sort(Comparator.comparing(OnnxInferenceResult.DetectionBox::getConfidence).reversed());
+
+        // 应用最大检测数量限制
+        int maxDet = ctx.getMaxDet();
+        if (maxDet > 0 && detections.size() > maxDet) {
+            detections = new ArrayList<>(detections.subList(0, maxDet));
+        }
+
+        OnnxInferenceResult out = new OnnxInferenceResult();
+        out.setBoxes(detections);
+        out.setImageWidth(pre.getOriginalWidth());
+        out.setImageHeight(pre.getOriginalHeight());
+        out.setOriginalWidth(pre.getOriginalWidth());
+        out.setOriginalHeight(pre.getOriginalHeight());
+
+        if (gain > 1e-9f) {
+            out.setScaleRatio(1.0 / gain);
+        } else {
+            out.setScaleRatio(1.0);
+        }
+
+        return out;
+    }
+
+
+    /**
+     * 处理端到端模型输出 [batch, num_detections, 6] 格式 [x1,y1,x2,y2,conf,classId]
+     */
+    private OnnxInferenceResult processEndToEndOutput2(float[][] det, OnnxPreprocessor.PreprocessResult pre, PostprocessContext ctx) {
+        int modelW = pre.getModelWidth();
+        int modelH = pre.getModelHeight();
+        float gain = pre.getGain();
+        float padX = pre.getPadX();
+        float padY = pre.getPadY();
+
+        List<OnnxInferenceResult.DetectionBox> detections = new ArrayList<>();
+
+        for (float[] detection : det) {
+            if (detection.length < 6) continue;
+
+            float x1 = detection[0];  // 左上角x
+            float y1 = detection[1];  // 左上角y
+            float x2 = detection[2];  // 右下角x
+            float y2 = detection[3];  // 右下角y
+            float conf = detection[4];
+            float classId = detection[5];
+
+            // 检查置信度阈值
+            if (conf < ctx.getConfThres()) continue;
+
+            // 跳过填充的无效检测（如果坐标都是0或者x2 <= x1 或 y2 <= y1）
+            if (x2 <= x1 || y2 <= y1 || x1 < 0 || y1 < 0) continue;
+
+            // 转换到原始图像坐标系
+            float origX1 = (x1 - padX) / gain;
+            float origY1 = (y1 - padY) / gain;
+            float origX2 = (x2 - padX) / gain;
+            float origY2 = (y2 - padY) / gain;
+
+            // 限制在图像范围内
+            origX1 = clamp(origX1, 0, pre.getOriginalWidth() - 1);
+            origY1 = clamp(origY1, 0, pre.getOriginalHeight() - 1);
+            origX2 = clamp(origX2, 0, pre.getOriginalWidth() - 1);
+            origY2 = clamp(origY2, 0, pre.getOriginalHeight() - 1);
+
+            if (origX2 <= origX1 || origY2 <= origY1) continue;
+
+            OnnxInferenceResult.DetectionBox box = new OnnxInferenceResult.DetectionBox(
+                origX1, origY1, origX2, origY2, conf, (int) classId
+            );
+            detections.add(box);
+        }
+
+        // 按置信度排序
+        detections.sort(Comparator.comparing(OnnxInferenceResult.DetectionBox::getConfidence).reversed());
+
+        // 应用最大检测数量限制
+        int maxDet = ctx.getMaxDet();
+        if (maxDet > 0 && detections.size() > maxDet) {
+            detections = new ArrayList<>(detections.subList(0, maxDet));
+        }
+
+        OnnxInferenceResult out = new OnnxInferenceResult();
+        out.setBoxes(detections);
+        out.setImageWidth(pre.getOriginalWidth());
+        out.setImageHeight(pre.getOriginalHeight());
+        out.setOriginalWidth(pre.getOriginalWidth());
+        out.setOriginalHeight(pre.getOriginalHeight());
+
+        if (gain > 1e-9f) {
+            out.setScaleRatio(1.0 / gain);
+        } else {
+            out.setScaleRatio(1.0);
+        }
+
+        return out;
     }
 }

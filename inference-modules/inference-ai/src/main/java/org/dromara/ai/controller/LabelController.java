@@ -2,6 +2,7 @@ package org.dromara.ai.controller;
 
 import lombok.RequiredArgsConstructor;
 import org.dromara.ai.domain.bo.LabelBo;
+import org.dromara.ai.domain.vo.LabelImportVo;
 import org.dromara.ai.domain.vo.LabelVo;
 import org.dromara.ai.service.ILabelService;
 import org.dromara.common.core.domain.R;
@@ -14,6 +15,14 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.ArrayList;
+import jakarta.servlet.http.HttpServletResponse;
+import org.dromara.common.excel.core.ExcelResult;
+import org.dromara.common.excel.utils.ExcelUtil;
+import org.dromara.common.log.annotation.Log;
+import org.dromara.common.log.enums.BusinessType;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 标签管理
@@ -79,7 +88,28 @@ public class LabelController extends BaseController {
     }
 
     @GetMapping("/selectLabel")
-    public R<List<LabelVo>> selectLabel() {
-        return R.ok(labelService.selectLabel());
+    public R<List<LabelVo>> selectLabel(@RequestParam(value = "className",required = false) String className) {
+        return R.ok(labelService.selectLabel(className));
+    }
+
+    /**
+     * 导入数据
+     *
+     * @param file          导入文件
+     * @param updateSupport 是否更新已存在数据
+     */
+    @Log(title = "标签管理", businessType = BusinessType.IMPORT)
+    @PostMapping(value = "/importData", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public R<Void> importData(@RequestPart("file") MultipartFile file, boolean updateSupport) throws Exception {
+        ExcelResult<LabelImportVo> result = ExcelUtil.importExcel(file.getInputStream(), LabelImportVo.class, true);
+        return R.ok(labelService.importLabel(result.getList(), updateSupport));
+    }
+
+    /**
+     * 获取导入模板
+     */
+    @PostMapping("/importTemplate")
+    public void importTemplate(HttpServletResponse response) {
+        ExcelUtil.exportExcel(new ArrayList<>(), "标签数据", LabelImportVo.class, response);
     }
 }

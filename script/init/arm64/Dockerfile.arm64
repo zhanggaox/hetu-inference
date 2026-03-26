@@ -1,0 +1,61 @@
+# syntax=docker/dockerfile:1.6
+ARG BASE_IMAGE=nvcr.io/nvidia/l4t-jetpack:r36.4.0
+
+############################
+# runtime: 已有编译好的库 + ORT libs + jar
+############################
+FROM ${BASE_IMAGE} AS runtime
+
+ARG TZ=Asia/Tokyo
+ENV TZ=${TZ}
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN set -eu; \
+    apt-get update; \
+    ln -snf /usr/share/zoneinfo/${TZ} /etc/localtime; \
+    echo ${TZ} > /etc/timezone; \
+    apt-get install -y --no-install-recommends \
+      tzdata ca-certificates \
+      openjdk-17-jre-headless \
+      bash binutils \
+      libgomp1 libglib2.0-0 libsm6 libxext6 libxrender1 libgl1 \
+    ; \
+    dpkg-reconfigure -f noninteractive tzdata; \
+    rm -rf /var/lib/apt/lists/*
+
+# ORT libs (直接 COPY 宿主机编译好的 output 目录)
+# 假设 output 目录包含: libonnxruntime.so*, libonnxruntime4j_jni.so, libonnxruntime_providers_*.so*
+COPY output/ /opt/onnxruntime/lib/
+
+# 确保软链接存在 (有些 .so 是带版本号的)
+# 确保软链接存在 (有些 .so 是带版本号的)
+RUN set -eu; \
+    cd /opt/onnxruntime/lib; \
+    chmod +x *.so*; \
+    echo "[OK] ORT libs installed:" && ls -lh /opt/onnxruntime/lib
+
+# app
+WORKDIR /home/hetu/inference/service/hetu-inference
+RUN mkdir -p logs image-temp-dir /config
+COPY hetu-inference.jar ./hetu-inference.jar
+COPY config /config
+COPY resource ./resource
+
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
+
+ENV LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/tegra:/opt/onnxruntime/lib:/usr/local/cuda/lib64:/usr/lib/aarch64-linux-gnu:$LD_LIBRARY_PATH
+ENV JAVA_TOOL_OPTIONS="-Donnxruntime.native.path=/opt/onnxruntime/lib -Djava.library.path=/opt/onnxruntime/lib"
+
+ENV SPRING_CONFIG_LOCATION=file:/config/
+ENV SPRING_CONFIG_IMPORT=optional:file:/config/
+ENV SPRING_PROFILES_ACTIVE=prod
+
+EXPOSE 8880
+
+ENTRYPOINT ["bash","-lc","set -e; \
+echo '[RUNTIME] nvidia-smi:'; nvidia-smi || true; \
+echo '[RUNTIME] Check JNI lib:'; \
+ls -lh /opt/onnxruntime/lib/libonnxruntime4j_jni.so; \
+exec java -jar /home/hetu/inference/service/hetu-inference/hetu-inference.jar --spring.profiles.active=${SPRING_PROFILES_ACTIVE}"]
+

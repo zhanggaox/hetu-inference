@@ -3,8 +3,11 @@ package org.dromara.ai.service;
 
 import org.dromara.ai.domain.ImageProcessingTask;
 import org.dromara.ai.domain.bo.CreateImageProcessingBo;
+import org.dromara.ai.domain.bo.ImageProcessingBo;
 import org.dromara.ai.domain.bo.TaskInfoBo;
 import org.dromara.ai.domain.vo.ImageProcessingTaskVo;
+import org.dromara.common.mybatis.core.page.PageQuery;
+import org.dromara.common.mybatis.core.page.TableDataInfo;
 
 import java.util.List;
 
@@ -49,4 +52,6 @@ public interface IImageProcessingTaskService {
      * 根据任务ID获取任务信息
      */
     ImageProcessingTask getTaskById(Long taskId);
+
+    TableDataInfo<ImageProcessingTask> queryPageList(ImageProcessingBo bo, PageQuery pageQuery);
 }

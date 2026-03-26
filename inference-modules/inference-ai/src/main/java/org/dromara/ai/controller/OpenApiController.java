@@ -1,23 +1,47 @@
 package org.dromara.ai.controller;
 
 import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.codec.Base64;
 import lombok.RequiredArgsConstructor;
 import org.dromara.ai.config.EngineProperties;
-import org.dromara.ai.domain.bo.*;
-import org.dromara.ai.domain.vo.*;
+import org.dromara.ai.domain.bo.BatchStaticAnalysisBo;
+import org.dromara.ai.domain.bo.CameraBatchConfigSceneBo;
+import org.dromara.ai.domain.bo.CameraBo;
+import org.dromara.ai.domain.bo.CameraConfigBo;
+import org.dromara.ai.domain.bo.ChannelConfigBo;
+import org.dromara.ai.domain.bo.CreateImageProcessingBo;
+import org.dromara.ai.domain.bo.PushWrongImageBo;
+import org.dromara.ai.domain.bo.SceneBo;
+import org.dromara.ai.domain.bo.UpdateCameraVideoBo;
+import org.dromara.ai.domain.vo.CameraVo;
+import org.dromara.ai.domain.vo.ChannelConfigVo;
+import org.dromara.ai.domain.vo.EngineInfoVo;
+import org.dromara.ai.domain.vo.QueryAllScenesVo;
+import org.dromara.ai.domain.vo.QueryCameraScenesVo;
+import org.dromara.ai.domain.vo.QueryChannelsVo;
+import org.dromara.ai.domain.vo.SceneVo;
+import org.dromara.ai.domain.vo.ScenesDataVo;
 import org.dromara.ai.enumeration.SceneStatus;
-import org.dromara.ai.service.*;
+import org.dromara.ai.service.IBatchStaticAnalysisService;
+import org.dromara.ai.service.ICameraService;
+import org.dromara.ai.service.IChannelService;
+import org.dromara.ai.service.IImageProcessingTaskService;
+import org.dromara.ai.service.ISceneService;
+import org.dromara.ai.service.IWrongImageService;
 import org.dromara.common.core.domain.R;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
-import java.io.File;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 开放API
+ * OpenAPI
  *
  * @author zhanggaoxue
  * @since 2025-09-18  16:05:03
@@ -32,6 +56,7 @@ public class OpenApiController {
     private final EngineProperties engineProperties;
     private final IImageProcessingTaskService taskService;
     private final IWrongImageService wrongImageService;
+    private final IBatchStaticAnalysisService batchStaticAnalysisService;
 
     /**
      * 查询一体机信息
@@ -163,6 +188,15 @@ public class OpenApiController {
     @GetMapping("/camera/enable")
     public R<Boolean> enableCamera(@RequestParam String cameraId, @RequestParam Boolean enable) {
         return R.ok(cameraService.updateCameraEnable(cameraId, enable));
+    }
+
+    /**
+     * 批量静态分析 (支持图片和视频混合)
+     */
+    @PostMapping("/batch/static-analysis")
+    public R<Void> batchStaticAnalysis(@Validated @RequestBody BatchStaticAnalysisBo bo) {
+        batchStaticAnalysisService.createBatchTask(bo);
+        return R.ok();
     }
 
     /**

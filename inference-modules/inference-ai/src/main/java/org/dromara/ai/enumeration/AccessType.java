@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.Getter;
+import org.dromara.common.core.enums.BaseEnum;
 
 /**
  * 接入类型枚举
@@ -21,9 +22,9 @@ public enum AccessType implements BaseEnum<Integer> {
     IMAGE(1, "图片"),
 
     /**
-     * 其他类型（为将来扩展预留）
+     * 静态媒体
      */
-    OTHER(2, "其他");
+    MEDIA(2, "静态媒体");
 
     @EnumValue
     @JsonValue
@@ -47,7 +48,7 @@ public enum AccessType implements BaseEnum<Integer> {
                 return type;
             }
         }
-        throw new IllegalArgumentException("Unknown AccessTypeEnum code: " + code);
+        throw new IllegalArgumentException("未知的 AccessTypeEnum 枚举代码: " + code);
     }
 
     public static AccessType valueOf(Integer code) {

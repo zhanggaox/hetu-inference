@@ -17,6 +17,7 @@
         <module>inference-workflow</module>
         <module>inference-ai</module>
         <module>inference-plugins</module>
+        <module>inference-vllm</module>
     </modules>
 
     <artifactId>inference-modules</artifactId>

@@ -86,6 +86,17 @@ public class ServerVo implements Serializable {
      */
     private Date updateTime;
 
+    /**
+     *  标签ID
+     */
+    private Long labelId;
+
+    /**
+     * 使用模型列表
+     */
+    private List<String> modelNameList;
+
+
     public List<Long> getChildToList() {
         return StrToListUtils.parseStrToLongList(childList);
     }

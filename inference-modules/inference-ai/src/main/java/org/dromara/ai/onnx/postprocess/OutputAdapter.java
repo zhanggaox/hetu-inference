@@ -101,4 +101,71 @@ public final class OutputAdapter {
         return new Object[]{ctx.getOrtOutput(), null};
     }
 
+    public static float[][] toDetNxF(Object output, boolean builtInNms) {
+        if (output == null) return null;
+
+        if (output instanceof float[][][]) {
+            float[][][] o = (float[][][]) output;
+            if (o.length == 0 || o[0].length == 0) return null;
+            float[][] feat = o[0]; // [F][N]
+            int F = feat.length;
+            int N = feat[0].length;
+            if (builtInNms) {
+                float[][] det = new float[F][N];
+                for (int f = 0; f < F; f++) {
+                    if (feat[0][4] > 0) {
+                        det[f] = feat[f];
+                    }
+                }
+                return det;
+            }
+
+            float[][] det = new float[N][F];
+            for (int f = 0; f < F; f++) {
+                for (int i = 0; i < N; i++) {
+                    det[i][f] = feat[f][i];
+                }
+            }
+            return det;
+        }
+
+        if (output instanceof float[][]) {
+            float[][] o = (float[][]) output;
+            if (o.length == 0) return null;
+
+            int a = o.length;
+            int b = o[0].length;
+
+            // 如果是内置NMS的模型
+            if (builtInNms) {
+                // 内置NMS模型输出格式：每行是 [x1, y1, x2, y2, conf, classId]
+                // 直接返回，因为已经是正确的格式 [detections, features]
+                if (b == 6) { // [x1, y1, x2, y2, conf, classId] 格式
+                    return o;
+                }
+            }
+
+            // 常见：N=33600, F=84/85（即 [N][F]）
+            if (b <= 512) {
+                return o;
+            }
+
+            // 常见： [F][N]（F 很小，N 很大） -> transpose
+            if (a <= 512 && b > a) {
+                int F = a;
+                int N = b;
+                float[][] det = new float[N][F];
+                for (int f = 0; f < F; f++) {
+                    for (int i = 0; i < N; i++) {
+                        det[i][f] = o[f][i];
+                    }
+                }
+                return det;
+            }
+
+            return o;
+        }
+
+        throw new IllegalArgumentException("Unsupported output type: " + output.getClass());
+    }
 }

@@ -108,6 +108,11 @@ public class ImageProcessingTask implements Serializable {
     private String imageExt;
 
     /**
+     * 批处理任务ID
+     */
+    private Long batchTaskItemId;
+
+    /**
      * 创建时间
      */
     @TableField(fill = FieldFill.INSERT)

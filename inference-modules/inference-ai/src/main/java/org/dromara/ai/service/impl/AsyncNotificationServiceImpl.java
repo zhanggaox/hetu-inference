@@ -1,7 +1,6 @@
 package org.dromara.ai.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.http.HttpResponse;
 import cn.hutool.http.HttpUtil;
@@ -10,15 +9,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.ai.config.EngineProperties;
 import org.dromara.ai.domain.ImageProcessingTask;
-import org.dromara.ai.domain.Scene;
 import org.dromara.ai.domain.VideoTaskLog;
-import org.dromara.ai.domain.vo.*;
+import org.dromara.ai.domain.vo.AlgorithmResultVo;
+import org.dromara.ai.domain.vo.AnalysisResultVo;
+import org.dromara.ai.domain.vo.CameraVo;
+import org.dromara.ai.domain.vo.ResultCallBackVo;
+import org.dromara.ai.domain.vo.SceneVo;
 import org.dromara.ai.enumeration.AnalyzeType;
-import org.dromara.ai.enumeration.SceneType;
 import org.dromara.ai.mapper.ImageProcessingTaskMapper;
 import org.dromara.ai.mapper.SceneMapper;
 import org.dromara.ai.mapper.VideoTaskLogMapper;
-import org.dromara.ai.plugin.AiPlugin;
 import org.dromara.ai.plugin.PluginManager;
 import org.dromara.ai.service.IAsyncNotificationService;
 import org.dromara.ai.service.ICameraService;
@@ -32,7 +32,12 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -70,6 +75,8 @@ public class AsyncNotificationServiceImpl implements IAsyncNotificationService {
             callBack.setCameraId(cameraVo.getCameraId());
             callBack.setCameraName(cameraVo.getCameraName());
             callBack.setOriginalImageUrl(URLUtils.replaceWithHost(task.getLocalImageUrl(), minioHost));
+            // 根据原图url，生成原图名称
+            callBack.setOriginalImageName(task.getLocalImageUrl().substring(task.getLocalImageUrl().lastIndexOf("/") + 1));
             callBack.setComparisonImageUrl(URLUtils.replaceWithHost(task.getComparisonLocalImageUrl(), minioHost));
             callBack.setProcessedImageUrl(URLUtils.replaceWithHost(task.getProcessedImageUrl(), minioHost));
             callBack.setProcessedImageName(task.getProcessedImageName());
@@ -130,15 +137,10 @@ public class AsyncNotificationServiceImpl implements IAsyncNotificationService {
 
                         if (sceneVo != null) {
                             polys.forEach(poly -> {
-                                ResultCallBackVo.Polygon polygon = ResultCallBackVo.Polygon
-                                    .builder()
-                                    .sceneId(sceneVo.getSceneId())
-                                    .sceneName(sceneVo.getName())
-                                    .points(poly.getPoints()
-                                        .stream()
-                                        .map(point -> ResultCallBackVo.Point.builder().x(point.getX()).y(point.getY()).build())
-                                        .collect(Collectors.toList()))
-                                    .build();
+                                ResultCallBackVo.Polygon polygon = new ResultCallBackVo.Polygon();
+                                polygon.setSceneId(sceneVo.getSceneId());
+                                polygon.setSceneName(sceneVo.getName());
+                                polygon.setPoints(BeanUtil.copyToList(poly.getPoints(), ResultCallBackVo.Point.class));
                                 polygonData.add(polygon);
                             });
                         }
@@ -165,29 +167,27 @@ public class AsyncNotificationServiceImpl implements IAsyncNotificationService {
 
                         if (sceneVo != null) {
                             ratios.forEach(ratio -> {
-                                perClassRatiosList.add(
-                                    ResultCallBackVo.PerClassRatios.builder()
-                                        .sceneId(sceneVo.getSceneId())
-                                        .sceneName(sceneVo.getName())
-                                        .ratio(ratio.getRatio())
-                                        .build()
-                                );
+                                ResultCallBackVo.PerClassRatios perClassRatios = new ResultCallBackVo.PerClassRatios();
+                                perClassRatios.setSceneId(sceneVo.getSceneId());
+                                perClassRatios.setSceneName(sceneVo.getName());
+                                perClassRatios.setRatio(ratio.getRatio());
+                                perClassRatiosList.add(perClassRatios);
                             });
                         }
                     });
 
-                    callBack.setMaskArea(ResultCallBackVo.MaskAreaInfo.builder()
-                        .perClassRatios(perClassRatiosList)
-                        .overallRatio(maskArea.getOverallRatio())
-                        .perInstanceRatios(maskArea.getPerInstanceRatios())
-                        .build());
+                    ResultCallBackVo.MaskAreaInfo maskAreaInfo = new ResultCallBackVo.MaskAreaInfo();
+                    maskAreaInfo.setPerClassRatios(perClassRatiosList);
+                    maskAreaInfo.setOverallRatio(maskArea.getOverallRatio());
+                    maskAreaInfo.setPerInstanceRatios(maskArea.getPerInstanceRatios());
+                    callBack.setMaskArea(maskAreaInfo);
                 }
 
                 if (task.getAnalysisResultMap().getImageSize() != null) {
-                    callBack.setImageSize(ResultCallBackVo.ImageSize.builder()
-                        .width(task.getAnalysisResultMap().getImageSize().getWidth())
-                        .height(task.getAnalysisResultMap().getImageSize().getHeight())
-                        .build());
+                    ResultCallBackVo.ImageSize imageSize = new ResultCallBackVo.ImageSize();
+                    imageSize.setWidth(task.getAnalysisResultMap().getImageSize().getWidth());
+                    imageSize.setHeight(task.getAnalysisResultMap().getImageSize().getHeight());
+                    callBack.setImageSize(imageSize);
                 }
             }
 
@@ -233,8 +233,9 @@ public class AsyncNotificationServiceImpl implements IAsyncNotificationService {
             callBack.setEngineId(engineProperties.getId());
             callBack.setCameraId(cameraVo.getCameraId());
             callBack.setCameraName(cameraVo.getCameraName());
-            callBack.setTaskId(taskLog.getVTaskId());
+            callBack.setTaskId(taskLog.getLogId());
             callBack.setOriginalImageUrl(URLUtils.replaceWithHost(taskLog.getOriginalImageUrl(), minioHost));
+            callBack.setOriginalImageName(taskLog.getOriginalImageUrl().substring(taskLog.getOriginalImageUrl().lastIndexOf("/") + 1));
             callBack.setProcessedImageUrl(URLUtils.replaceWithHost(taskLog.getProcessedImageUrl(), minioHost));
             callBack.setProcessedImageName(taskLog.getProcessedImageName());
 
@@ -246,66 +247,87 @@ public class AsyncNotificationServiceImpl implements IAsyncNotificationService {
             callBack.setCustom(cameraVo.getCustom());
 
             // 将task.getAnalysisResultMap().getBoxes() 根据sceneId分组
-            Map<Long, List<AlgorithmResultVo.BBox>> boxesBySceneId = taskLog.getAnalysisResultMap().getBoxes()
-                .stream()
-                .collect(Collectors.groupingBy(AlgorithmResultVo.BBox::getSceneId));
-            List<ResultCallBackVo.ViolationData> violationData = new ArrayList<>();
+            Optional.ofNullable(taskLog.getAnalysisResultMap().getBoxes()).ifPresent(boxList -> {
 
-            boxesBySceneId.forEach((sceneId, boxes) -> {
-                SceneVo sceneVo = sceneService.queryById(sceneId);
+                Map<Long, List<AlgorithmResultVo.BBox>> boxesBySceneId = boxList
+                    .stream()
+                    .collect(Collectors.groupingBy(AlgorithmResultVo.BBox::getSceneId));
 
-                if (sceneVo != null) {
-                    ResultCallBackVo.ViolationData vData = new ResultCallBackVo.ViolationData();
-                    vData.setSceneId(sceneVo.getSceneId());
-                    vData.setSceneName(sceneVo.getName());
+                List<ResultCallBackVo.ViolationData> violationData = new ArrayList<>();
 
-                    vData.setDetail(boxes.stream().map(box -> {
-                        ResultCallBackVo.ViolationDataDetailParam detailParam = new ResultCallBackVo.ViolationDataDetailParam();
-                        detailParam.setRect(List.of(box.getX1().intValue(), box.getY1().intValue(), box.getX2().intValue(), box.getY2().intValue()));
-                        return detailParam;
-                    }).collect(Collectors.toList()));
-                    violationData.add(vData);
-                }
+                boxesBySceneId.forEach((sceneId, boxes) -> {
+                    SceneVo sceneVo = sceneService.queryById(sceneId);
+
+                    if (sceneVo != null) {
+                        ResultCallBackVo.ViolationData vData = new ResultCallBackVo.ViolationData();
+                        vData.setSceneId(sceneVo.getSceneId());
+                        vData.setSceneName(sceneVo.getName());
+
+                        vData.setDetail(boxes.stream().map(box -> {
+                            ResultCallBackVo.ViolationDataDetailParam detailParam = new ResultCallBackVo.ViolationDataDetailParam();
+                            detailParam.setRect(List.of(box.getX1().intValue(), box.getY1().intValue(), box.getX2().intValue(), box.getY2().intValue()));
+                            return detailParam;
+                        }).collect(Collectors.toList()));
+                        violationData.add(vData);
+                    }
+                });
+
+                callBack.setViolationData(violationData);
             });
 
-            callBack.setViolationData(violationData);
+            Optional.ofNullable(taskLog.getAnalysisResultMap().getPolys()).ifPresent(polyList -> {
+                // 按sceneId分组处理多边形
+                Map<Long, List<AlgorithmResultVo.Polygon>> polysBySceneId = polyList.stream()
+                    .collect(Collectors.groupingBy(AlgorithmResultVo.Polygon::getSceneId));
 
-            AlgorithmResultVo.MaskAreaInfo maskArea = taskLog.getAnalysisResultMap().getMaskArea();
-            callBack.setMaskArea(ResultCallBackVo.MaskAreaInfo.builder()
-                .perClassRatios(maskArea.getPerClassRatios()
+                List<ResultCallBackVo.Polygon> polygonData = new ArrayList<>();
+
+                polysBySceneId.forEach((sceneId, polys) -> {
+                    SceneVo sceneVo = sceneService.queryById(sceneId);
+
+                    if (sceneVo != null) {
+                        polys.forEach(poly -> {
+                            ResultCallBackVo.Polygon polygon = new ResultCallBackVo.Polygon();
+                            polygon.setSceneId(sceneVo.getSceneId());
+                            polygon.setSceneName(sceneVo.getName());
+                            polygon.setPoints(BeanUtil.copyToList(poly.getPoints(), ResultCallBackVo.Point.class));
+                            polygonData.add(polygon);
+                        });
+                    }
+                });
+
+                callBack.setPolygonData(polygonData);
+            });
+
+            Optional.ofNullable(taskLog.getAnalysisResultMap().getMaskArea()).ifPresent(maskArea -> {
+                callBack.setMaskArea(new ResultCallBackVo.MaskAreaInfo());
+                ResultCallBackVo.MaskAreaInfo maskAreaInfo = new ResultCallBackVo.MaskAreaInfo();
+                maskAreaInfo.setPerClassRatios(maskArea.getPerClassRatios()
                     .stream()
                     .map(ratio -> {
-                        SceneVo sceneVo = sceneService.queryById(ratio.getSceneId());
-
-                        if (sceneVo != null) {
-                            return ResultCallBackVo.PerClassRatios
-                                .builder()
-                                .sceneId(sceneVo.getSceneId())
-                                .sceneName(sceneVo.getName())
-                                .ratio(ratio.getRatio())
-                                .build();
-                        }
-                        return null;
+                        ResultCallBackVo.PerClassRatios perClassRatios = new ResultCallBackVo.PerClassRatios();
+                        perClassRatios.setSceneId(ratio.getSceneId());
+                        perClassRatios.setSceneName(ratio.getSceneName());
+                        perClassRatios.setRatio(ratio.getRatio());
+                        return perClassRatios;
                     })
-                    .filter(Objects::nonNull)
                     .collect(Collectors.toList())
-                )
-                .overallRatio(maskArea.getOverallRatio())
-                .perInstanceRatios(maskArea.getPerInstanceRatios())
-                .build());
+                );
+                maskAreaInfo.setOverallRatio(maskArea.getOverallRatio());
+                maskAreaInfo.setPerInstanceRatios(maskArea.getPerInstanceRatios());
+                callBack.setMaskArea(maskAreaInfo);
+            });
 
-            callBack.setImageSize(ResultCallBackVo.ImageSize.builder()
-                .width(taskLog.getAnalysisResultMap().getImageSize().getWidth())
-                .height(taskLog.getAnalysisResultMap().getImageSize().getHeight())
-                .build());
-            //判断是否用了蓝藻插件
-            CyanobacteriaResultVO cyanobacteriaResultVO = processPluginCyanobacteria(callBack);
-            response = HttpUtil.createPost(cameraVo.getCallbackUrl()).body(JsonUtils.toJsonString(cyanobacteriaResultVO)).timeout(-1).execute();
+            Optional.ofNullable(taskLog.getAnalysisResultMap().getImageSize()).ifPresent(imageSize -> {
+                callBack.setImageSize(BeanUtil.copyProperties(imageSize, ResultCallBackVo.ImageSize.class));
+            });
 
-//            log.debug("异步回调下游结果: cameraId = {}, taskId = {},  response = {}", cameraVo.getCameraId(), taskLog.getVTaskId(), response);
+            response = HttpUtil.createPost(cameraVo.getCallbackUrl()).body(JsonUtils.toJsonString(callBack)).timeout(-1).execute();
+
+            log.debug("异步回调下游结果: cameraId = {}, taskId = {},  response = {}", cameraVo.getCameraId(), taskLog.getVTaskId(), response);
 
         } catch (Exception e) {
-//            log.error("异步回调下游失败: cameraId = {}, taskId = {}, logId = {}", cameraVo.getCameraId(), taskLog.getVTaskId(), taskLog.getLogId(), e);
+            log.error("异步回调下游失败: cameraId = {}, taskId = {}, logId = {}", cameraVo.getCameraId(), taskLog.getVTaskId(), taskLog.getLogId(), e);
         }
 
         videoTaskLogMapper.update(null,
@@ -317,25 +339,4 @@ public class AsyncNotificationServiceImpl implements IAsyncNotificationService {
         // todo 异步回调下游，同步等待响应结果。若超时未响应，则更新任务回调状态为失败，保存失败结果，以某种形式通知用户
 
     }
-
-    private CyanobacteriaResultVO processPluginCyanobacteria(ResultCallBackVo resultCallBackVo) {
-        List<ResultCallBackVo.ViolationData> violationData = resultCallBackVo.getViolationData();
-        if (CollectionUtil.isNotEmpty(violationData)) {
-            List<Long> sceneIds = violationData.stream().map(ResultCallBackVo.ViolationData::getSceneId).toList();
-            List<Scene> sceneList = sceneMapper.selectByIds(sceneIds);
-            for (Scene scene : sceneList) {
-                if (scene.getSceneType() == SceneType.PLUGIN) {
-                    AiPlugin plugin = pluginManager.getPluginByCode(scene.getPluginCode());
-                    if (plugin != null) {
-                        CyanobacteriaResultVO resultVO = plugin.cyanobacteriaHandle(resultCallBackVo);
-                        if (resultVO != null) {
-                            return resultVO;
-                        }
-                    }
-                }
-            }
-        }
-        return BeanUtil.copyProperties(resultCallBackVo, CyanobacteriaResultVO.class);
-    }
-
 }

@@ -1,13 +1,18 @@
 package org.dromara.ai.service.impl;
 
 import cn.hutool.core.lang.Assert;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.ai.constant.InferenceConstant;
+import org.dromara.ai.enumeration.BatchTaskStatus;
+import org.dromara.ai.service.IBatchStaticAnalysisService;
+import org.dromara.common.oss.constant.InferenceConstant;
 import org.dromara.ai.domain.ImageProcessingTask;
 import org.dromara.ai.domain.MinioStorage;
 import org.dromara.ai.domain.bo.CreateImageProcessingBo;
+import org.dromara.ai.domain.bo.ImageProcessingBo;
 import org.dromara.ai.domain.bo.TaskInfoBo;
 import org.dromara.ai.domain.vo.CameraVo;
 import org.dromara.ai.domain.vo.ImageProcessingTaskVo;
@@ -23,15 +28,18 @@ import org.dromara.ai.util.MinioUrlParserUtils;
 import org.dromara.common.core.utils.DateUtils;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.core.utils.file.FileUtils;
+import org.dromara.common.mybatis.core.page.PageQuery;
+import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * TaskProcessingServiceImpl
@@ -41,13 +49,13 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskService {
 
     private final ImageProcessingTaskMapper baseMapper;
     private final IMinioService minioService;
     private final ICameraService cameraService;
     private final IAlgorithmService algorithmService;
+    private final IBatchStaticAnalysisService batchStaticAnalysisService;
 
     @Value("${task.max-retry:3}")
     private int maxRetry;
@@ -55,7 +63,17 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
     @Value("${task.retry-interval:30}")
     private int retryInterval;
 
+    @Lazy
+    public ImageProcessingTaskServiceImpl(ImageProcessingTaskMapper baseMapper, IMinioService minioService, ICameraService cameraService, IAlgorithmService algorithmService, IBatchStaticAnalysisService batchStaticAnalysisService) {
+        this.baseMapper = baseMapper;
+        this.minioService = minioService;
+        this.cameraService = cameraService;
+        this.algorithmService = algorithmService;
+        this.batchStaticAnalysisService = batchStaticAnalysisService;
+    }
+
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void createTask(CreateImageProcessingBo request) {
         CameraVo camera = cameraService.getCameraById(request.getCameraId());
         Assert.notNull(camera, "摄像头不存在: " + request.getCameraId());
@@ -66,6 +84,8 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
         task.setOriginalImageUrl(request.getImageUrl());
         task.setTaskStatus(ImageTaskStatus.PENDING);
         task.setImageExt(request.getImageExt());
+
+        task.setBatchTaskItemId(request.getBatchTaskItemId());
 
         baseMapper.insert(task);
     }
@@ -104,6 +124,12 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
         } else {
             // 对比处理
             comparisonProcessing(taskId, task, camera);
+        }
+
+        if (task.getBatchTaskItemId() != null) {
+            // 更新静态任务状态
+            batchStaticAnalysisService.updateBatchItemStatus(task.getBatchTaskItemId(),
+                task.getTaskStatus().equals(ImageTaskStatus.COMPLETED) ? BatchTaskStatus.COMPLETED : BatchTaskStatus.FAILED);
         }
     }
 
@@ -168,7 +194,18 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
             baseMapper.updateById(task);
 
             // 对比图处理
-            algorithmService.processComparisonImage(camera, task, FileUtils.readBytes(originalFile), FileUtils.readBytes(comparisonFile));
+            byte[] originalBytes = FileUtils.readBytes(originalFile);
+            byte[] comparisonBytes = FileUtils.readBytes(comparisonFile);
+
+            if (originalBytes == null || originalBytes.length == 0) {
+                throw new IllegalStateException("原图内容为空，无法处理: taskId=" + taskId);
+            }
+            if (comparisonBytes == null || comparisonBytes.length == 0) {
+                throw new IllegalStateException("对比图内容为空，无法处理: taskId=" + taskId);
+            }
+
+            // 对比任务：由 AlgorithmService 使用帧聚合器推理（以对比图为目标图），并使用 OpenCV+AWT 绘制溯源图
+            algorithmService.processComparisonImage(camera, task, originalBytes, comparisonBytes);
         } catch (Exception e) {
             log.error("图片处理失败: taskId={}", taskId, e);
             handleTaskFailure(task, e);
@@ -186,22 +223,8 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
         try {
             // 图片下载到本地，提交算法分析，然后上传MinIo
             if (StringUtils.isBlank(task.getLocalImageUrl())) {
-
-                // 解析图片url是否为minio格式
-                if (Pattern.compile("^http(s)?://.*192\\.168\\.1\\.124.*").matcher(task.getOriginalImageUrl()).matches()) {// url为124minio
-                    // 解析无人机平台MinIO URL
-                    MinioUrlParserUtils.MinioUrlInfo urlInfo = MinioUrlParserUtils.parse("uav-minio", task.getOriginalImageUrl());
-
-                    // 下载图片到本地
-                    originalFile = minioService.downloadToTempFile(
-                        "uav-minio",
-                        urlInfo.getBucketName(),
-                        urlInfo.getObjectName()
-                    );
-                } else {
-                    // 根据url下载图片，并上传至本地MinIo
-                    originalFile = minioService.downloadToTempFile(task.getOriginalImageUrl());
-                }
+                // 根据url下载图片，并上传至本地MinIo
+                originalFile = minioService.downloadToTempFile(task.getOriginalImageUrl());
                 MinioStorage storage = minioService.uploadFileNotRemove(
                     InferenceConstant.ORIGINAL_MINIO_KEY,
                     originalFile,
@@ -223,7 +246,19 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
             task.setLocalImageUrl(localImageUrl);
             baseMapper.updateById(task);
 
-            algorithmService.processImage(camera, task, FileUtils.readBytes(originalFile));
+            byte[] originalBytes = FileUtils.readBytes(originalFile);
+
+            if (originalBytes == null || originalBytes.length == 0) {
+                throw new IllegalStateException("图片内容为空，无法处理: taskId=" + taskId);
+            }
+
+            // 统一由 AlgorithmService 使用帧聚合器进行推理，并使用 OpenCV+AWT 绘制溯源图
+            int rows = algorithmService.processImage(camera, task, originalBytes);
+            if (rows == 0) {
+                task.setTaskStatus(ImageTaskStatus.COMPLETED);
+
+                baseMapper.updateById(task);
+            }
         } catch (Exception e) {
             log.error("图片处理失败: taskId={}", taskId, e);
             handleTaskFailure(task, e);
@@ -236,7 +271,7 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void retryFailedTasks() {
-        Set<String> enableCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.RUNNING, AccessType.IMAGE);
+        Set<String> enableCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.RUNNING, Arrays.asList(AccessType.IMAGE, AccessType.MEDIA));
         if (!enableCameraIds.isEmpty()) {
             List<ImageProcessingTask> retryTasks = baseMapper.selectList(Wrappers.<ImageProcessingTask>lambdaQuery()
                 .eq(ImageProcessingTask::getTaskStatus, ImageTaskStatus.RETRY)
@@ -284,5 +319,15 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
     @Override
     public ImageProcessingTask getTaskById(Long taskId) {
         return baseMapper.selectById(taskId);
+    }
+
+    @Override
+    public TableDataInfo<ImageProcessingTask> queryPageList(ImageProcessingBo bo, PageQuery pageQuery) {
+        LambdaQueryWrapper<ImageProcessingTask> lqw = new LambdaQueryWrapper<>();
+        lqw.eq(bo.getTaskId() != null, ImageProcessingTask::getTaskId, bo.getTaskId());
+        lqw.eq(bo.getCameraId() != null, ImageProcessingTask::getCameraId, bo.getCameraId());
+        lqw.orderByDesc(ImageProcessingTask::getCreateTime);
+        Page<ImageProcessingTask> result = baseMapper.selectPage(pageQuery.build(), lqw);
+        return TableDataInfo.build(result);
     }
 }

@@ -1,187 +1,711 @@
-<img src="https://foruda.gitee.com/images/1679673773341074847/178e8451_1766278.png" width="50%" height="50%">
-<div style="height: 10px; clear: both;"></div>
+# 一、核心概念体系
 
-- - -
-## 平台简介
+## 1. 标签 (Label) 体系
 
-[![码云Gitee](https://gitee.com/dromara/RuoYi-Vue-Plus/badge/star.svg?theme=blue)](https://gitee.com/dromara/RuoYi-Vue-Plus)
-[![GitHub](https://img.shields.io/github/stars/dromara/RuoYi-Vue-Plus.svg?style=social&label=Stars)](https://github.com/dromara/RuoYi-Vue-Plus)
-[![Star](https://gitcode.com/dromara/RuoYi-Vue-Plus/star/badge.svg)](https://gitcode.com/dromara/RuoYi-Vue-Plus)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://gitee.com/dromara/RuoYi-Vue-Plus/blob/5.X/LICENSE)
-[![使用IntelliJ IDEA开发维护](https://img.shields.io/badge/IntelliJ%20IDEA-提供支持-blue.svg)](https://www.jetbrains.com/?from=RuoYi-Vue-Plus)
-<br>
-[![RuoYi-Vue-Plus](https://img.shields.io/badge/RuoYi_Vue_Plus-5.4.1-success.svg)](https://gitee.com/dromara/RuoYi-Vue-Plus)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4-blue.svg)]()
-[![JDK-17](https://img.shields.io/badge/JDK-17-green.svg)]()
-[![JDK-21](https://img.shields.io/badge/JDK-21-green.svg)]()
+### 1.1 标签基础概念
 
-> Dromara RuoYi-Vue-Plus 是重写 RuoYi-Vue 针对 `分布式集群与多租户` 场景全方位升级(不兼容原框架)
+标签是模型输出的基本语义单元，每个模型都有固定的标签集合，但在不同版本中保持一致。
 
-> 项目代码、文档 均开源免费可商用 遵循开源协议在项目中保留开源协议文件即可<br>
-活到老写到老 为兴趣而开源 为学习而开源 为让大家真正可以学到技术而开源
+**标签特征**:
 
-> 系统演示: [传送门](https://plus-doc.dromara.org/#/common/demo_system)
+- **固定性**: 同一模型的所有版本使用相同的标签集合
+- **语义一致性**: 标签含义在版本间保持不变
+- **索引映射**: 每个标签对应模型输出中的固定索引位置
 
-> 官方前端项目地址: [gitee](https://gitee.com/JavaLionLi/plus-ui) - [github](https://github.com/JavaLionLi/plus-ui) - [gitcode](https://gitcode.com/dromara/plus-ui)<br>
-> 成员前端项目地址: 基于vben5 [ruoyi-plus-vben5](https://gitee.com/dapppp/ruoyi-plus-vben5)<br>
-> 成员前端项目地址: 基于soybean [ruoyi-plus-soybean](https://gitee.com/xlsea/ruoyi-plus-soybean)<br>
-> 成员项目地址: 删除多租户与工作流 [RuoYi-Vue-Plus-Single](https://gitee.com/ColorDreams/RuoYi-Vue-Plus-Single)<br>
+### 1.2 标签与模型的关系
 
-> 文档地址: [plus-doc](https://plus-doc.dromara.org) 文档在华为云上如果打不开大概率是DNS问题 可以尝试切换网络等方式(或者科学上网)
+```mermaid
+graph TD 
+A[模型Model] --> B[标签集合] 
+A --> C[版本v1.0] 
+A --> D[版本v1.1] 
+A --> E[版本v1.2]
+B --> B1[标签1: person]
+B --> B2[标签2: car]
+B --> B3[标签3: ship]
 
-## 赞助商
+C --> B
+D --> B
+E --> B
+```
 
-MaxKey 业界领先单点登录产品 - https://gitee.com/dromara/MaxKey <br>
-CCFlow 驰聘低代码-流程-表单 - https://gitee.com/opencc/RuoYi-JFlow <br>
-数舵科技 软件定制开发APP小程序等 - http://www.shuduokeji.com/ <br>
-引迈信息 软件开发平台 - https://www.jnpfsoft.com/index.html?from=plus-doc <br>
-<font color="red">**启山商城系统 多租户商城源码可免费商用可二次开发 - https://www.73app.cn/** </font><br>
-Mall4J 高质量Java商城系统 - https://www.mall4j.com/cn/?statId=11 <br>
-[如何成为赞助商 加群联系作者详谈](https://plus-doc.dromara.org/#/common/add_group)
+## 2. 服务 (Server) 体系
 
-# 本框架与RuoYi的功能差异
+### 2.1 服务与标签的一对一关系
 
-| 功能          | 本框架                                                                                                               | RuoYi                                                                              |
-|-------------|-------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| 前端项目        | 采用 Vue3 + TS + ElementPlus 重写                                                                                     | 基于Vue2/Vue3 + JS                                                                   | 
-| 后端项目结构      | 采用插件化 + 扩展包形式 结构解耦 易于扩展                                                                                           | 模块相互注入耦合严重难以扩展                                                                     | 
-| 后端代码风格      | 严格遵守Alibaba规范与项目统一配置的代码格式化                                                                                        | 代码书写与常规结构不同阅读障碍大                                                                   |
-| Web容器       | 采用 Undertow 基于 XNIO 的高性能容器                                                                                        | 采用 Tomcat                                                                          |
-| 权限认证        | 采用 Sa-Token、Jwt 静态使用功能齐全 低耦合 高扩展                                                                                  | Spring Security 配置繁琐扩展性极差                                                          |
-| 权限注解        | 采用 Sa-Token 支持注解 登录校验、角色校验、权限校验、二级认证校验、HttpBasic校验、忽略校验<br/>角色与权限校验支持多种条件 如 `AND` `OR` 或 `权限 OR 角色` 等复杂表达式        | 只支持是否存在匹配                                                                          |
-| 三方鉴权        | 采用 JustAuth 第三方登录组件 支持微信、钉钉等数十种三方认证                                                                               | 无                                                                                  |
-| 关系数据库支持     | 原生支持 MySQL、Oracle、PostgreSQL、SQLServer<br/>可同时使用异构切换(支持其他 mybatis-plus 支持的所有数据库 只需要增加jdbc依赖即可使用 达梦金仓等均有成功案例)      | 支持 Mysql、Oracle 不支持同时使用、不支持异构切换                                                    |
-| 缓存数据库       | 支持 Redis 5-7 支持大部分新功能特性 如 分布式限流、分布式队列                                                                             | Redis 简单 get set 支持                                                                |
-| Redis客户端    | 采用 Redisson Redis官方推荐 基于Netty的客户端工具<br/>支持Redis 90%以上的命令 底层优化规避很多不正确的用法 例如: keys被转换为scan<br/>支持单机、哨兵、单主集群、多主集群等模式 | Lettuce + RedisTemplate 支持模式少 工具使用繁琐<br/>连接池采用 common-pool Bug多经常性出问题              |
-| 缓存注解        | 采用 Spring-Cache 注解 对其扩展了实现支持了更多功能<br/>例如 过期时间 最大空闲时间 组最大长度等 只需一个注解即可完成数据自动缓存                                      | 需手动编写Redis代码逻辑                                                                     |
-| ORM框架       | 采用 Mybatis-Plus 基于对象几乎不用写SQL全java操作 功能强大插件众多<br/>例如多租户插件 分页插件 乐观锁插件等等                                             | 采用 Mybatis 基于XML需要手写SQL                                                            |
-| SQL监控       | 采用 p6spy 可输出完整SQL与执行时间监控                                                                                          | log输出 需手动拼接sql与参数无法快速查看调试问题                                                        |
-| 数据分页        | 采用 Mybatis-Plus 分页插件<br/>框架对其进行了扩展 对象化分页对象 支持多种方式传参 支持前端多排序 复杂排序                                                  | 采用 PageHelper 仅支持单查询分页 参数只能从param传 只能单排序 功能扩展性差 体验不好                               |
-| 数据权限        | 采用 Mybatis-Plus 插件 自行分析拼接SQL 无感式过滤<br/>只需为Mapper设置好注解条件 支持多种自定义 不限于部门角色                                           | 采用 注解+aop 实现 基于部门角色 生成的sql兼容性差 不支持其他业务扩展<br/>生成sql后需手动拼接到具体业务sql上 对于多个Mapper查询不起作用 |
-| 数据脱敏        | 采用 注解 + jackson 序列化期间脱敏 支持不同模块不同的脱敏条件<br/>支持多种策略 如身份证、手机号、地址、邮箱、银行卡等 可自行扩展                                        | 无                                                                                  |
-| 数据加解密       | 采用 注解 + mybatis 拦截器 对存取数据期间自动加解密<br/>支持多种策略 如BASE64、AES、RSA、SM2、SM4等                                              | 无                                                                                  |
-| 接口传输加密      | 采用 动态 AES + RSA 加密请求 body 每一次请求秘钥都不同大幅度降低可破解性                                                                     | 无                                                                                  |
-| 数据翻译        | 采用 注解 + jackson 序列化期间动态修改数据 数据进行翻译<br/>支持多种模式: `映射翻译` `直接翻译` `其他扩展条件翻译` 接口化两步即可完成自定义扩展 内置多种翻译实现                   | 无                                                                                  |
-| 多数据源框架      | 采用 dynamic-datasource 支持市面大部分数据库<br/>通过yml配置即可动态管理异构不同种类的数据库 也可通过前端页面添加数据源<br/>支持spel表达式从请求头参数等条件切换数据源            | 基于 druid 手动编写代码配置数据源 配置繁琐 支持性差                                                     |
-| 多数据源事务      | 采用 dynamic-datasource 支持多数据源不同种类的数据库事务回滚                                                                          | 不支持                                                                                |
-| 数据库连接池      | 采用 HikariCP Spring官方内置连接池 配置简单 以性能与稳定性闻名天下                                                                        | 采用 druid bug众多 社区维护差 活跃度低 配置众多繁琐性能一般                                               |
-| 数据库主键       | 采用 雪花ID 基于时间戳的 有序增长 唯一ID 再也不用为分库分表 数据合并主键冲突重复而发愁                                                                  | 采用 数据库自增ID 支持数据量有限 不支持多数据源主键唯一                                                     |
-| WebSocket协议 | 基于 Spring 封装的 WebSocket 协议 扩展了Token鉴权与分布式会话同步 不再只是基于单机的废物                                                         | 无                                                                                  |
-| SSE推送       | 采用 Spring SSE 实现 扩展了Token鉴权与分布式会话同步                                                                               | 无                                                                                  |
-| 序列化         | 采用 Jackson Spring官方内置序列化 靠谱!!!                                                                                    | 采用 fastjson bugjson 远近闻名                                                           | 
-| 分布式幂等       | 参考美团GTIS防重系统简化实现(细节可看文档)                                                                                          | 手动编写注解基于aop实现                                                                      |
-| 分布式锁        | 采用 Lock4j 底层基于 Redisson                                                                                           | 无                                                                                  |
-| 分布式任务调度     | 采用 SnailJob 天生支持分布式 统一的管理中心 支持多种数据库 支持分片重试DAG任务流等                                                                 | 采用 Quartz 基于数据库锁性能差 集群需要做很多配置与改造                                                   | 
-| 文件存储        | 采用 Minio 分布式文件存储 天生支持多机、多硬盘、多分片、多副本存储<br/>支持权限管理 安全可靠 文件可加密存储                                                     | 采用 本机文件存储 文件裸漏 易丢失泄漏 不支持集群有单点效应                                                    |
-| 云存储         | 采用 AWS S3 协议客户端 支持 七牛、阿里、腾讯 等一切支持S3协议的厂家                                                                          | 不支持                                                                                |
-| 短信          | 采用 sms4j 短信融合包 支持数十种短信厂家 只需在yml配置好厂家密钥即可使用 可多厂家共用                                                                 | 不支持                                                                                |
-| 邮件          | 采用 mail-api 通用协议支持大部分邮件厂商                                                                                         | 不支持                                                                                |
-| 接口文档        | 采用 SpringDoc、javadoc 无注解零入侵基于java注释<br/>只需把注释写好 无需再写一大堆的文档注解了                                                     | 采用 Springfox 已停止维护 需要编写大量的注解来支持文档生成                                                | 
-| 校验框架        | 采用 Validation 支持注解与工具类校验 注解支持国际化                                                                                  | 仅支持注解 且注解不支持国际化                                                                    |
-| Excel框架     | 采用 FastExcel(原Alibaba EasyExcel) 基于插件化<br/>框架对其增加了很多功能 例如 自动合并相同内容 自动排列布局 字典翻译等                                   | 基于 POI 手写实现 功能有限 复杂 扩展性差                                                           |
-| 工作流支持       | 支持各种复杂审批 转办 委派 加减签 会签 或签 票签 等功能                                                                                   | 无                                                                                  |
-| 工具类框架       | 采用 Hutool、Lombok 上百种工具覆盖90%的使用需求 基于注解自动生成 get set 等简化框架大量代码                                                       | 手写工具稳定性差易出问题 工具数量有限 代码臃肿需自己手写 get set 等                                            | 
-| 监控框架        | 采用 SpringBoot-Admin 基于SpringBoot官方 actuator 探针机制<br/>实时监控服务状态 框架还为其扩展了在线日志查看监控                                    | 无                                                                                  | 
-| 链路追踪        | 采用 Apache SkyWalking 还在为请求不知道去哪了 到哪出了问题而烦恼吗<br/>用了它即可实时查看请求经过的每一处每一个节点                                            | 无                                                                                  |
-| 代码生成器       | 只需设计好表结构 一键生成所有crud代码与页面<br/>降低80%的开发量 把精力都投入到业务设计上<br/>框架为其适配MP、SpringDoc规范化代码 同时支持动态多数据源代码生成                    | 代码生成原生结构 只支持单数据源生成                                                                 |
-| 部署方式        | 支持 Docker 编排 一键搭建所有环境 让开发人员从此不再为搭建环境而烦恼                                                                           | 原生jar部署 其他环境需手动下载安装 自行搭建                                                           | 
-| 项目路径修改      | 提供详细的修改方案文档 并为其做了一些改动 非常简单即可修改成自己想要的                                                                              | 需要做很多改造 文档说明有限                                                                     |
-| 国际化         | 基于请求头动态返回不同语种的文本内容 开发难度低 有对应的工具类 支持大部分注解内容国际化                                                                     | 只提供基础功能 其他需自行编写扩展                                                                  |
-| 代码单例测试      | 提供单例测试 使用方式编写方法与maven多环境单测插件                                                                                      | 只提供基础功能 其他需自行编写扩展                                                                  |
-| Demo案例      | 提供框架功能的实际使用案例 单独一个模块提供了很多很全                                                                                       | 无                                                                                  |
+每个服务节点专门服务于特定的标签，实现专业化分工。
 
+**服务特征**:
 
-## 本框架与RuoYi的业务差异
+- **标签专属性**: 每个服务只处理特定的标签类别
+- **资源配置优化**: 根据标签复杂度配置相应计算资源
+- **负载隔离**: 不同标签的处理互不影响
 
-| 业务     | 功能说明                                                                 | 本框架 | RuoYi            |
-|--------|----------------------------------------------------------------------|-----|------------------|
-| 租户管理   | 系统内租户的管理 如:租户套餐、过期时间、用户数量、企业信息等                                      | 支持  | 无                |
-| 租户套餐管理 | 系统内租户所能使用的套餐管理 如:套餐内所包含的菜单等                                          | 支持  | 无                |
-| 客户端管理  | 系统内对接的所有客户端管理 如: pc端、小程序端等<br>支持动态授权登录方式 如: 短信登录、密码登录等 支持动态控制token时效 | 支持  | 无                |
-| 用户管理   | 用户的管理配置 如:新增用户、分配用户所属部门、角色、岗位等                                       | 支持  | 支持               |
-| 部门管理   | 配置系统组织机构（公司、部门、小组） 树结构展现支持数据权限                                       | 支持  | 支持               |
-| 岗位管理   | 配置系统用户所属担任职务                                                         | 支持  | 支持               |
-| 菜单管理   | 配置系统菜单、操作权限、按钮权限标识等                                                  | 支持  | 支持               |
-| 角色管理   | 角色菜单权限分配、设置角色按机构进行数据范围权限划分                                           | 支持  | 支持               |
-| 字典管理   | 对系统中经常使用的一些较为固定的数据进行维护                                               | 支持  | 支持               |
-| 参数管理   | 对系统动态配置常用参数                                                          | 支持  | 支持               |
-| 通知公告   | 系统通知公告信息发布维护                                                         | 支持  | 支持               |
-| 操作日志   | 系统正常操作日志记录和查询 系统异常信息日志记录和查询                                          | 支持  | 支持               |
-| 登录日志   | 系统登录日志记录查询包含登录异常                                                     | 支持  | 支持               |
-| 文件管理   | 系统文件展示、上传、下载、删除等管理                                                   | 支持  | 无                |
-| 文件配置管理 | 系统文件上传、下载所需要的配置信息动态添加、修改、删除等管理                                       | 支持  | 无                |
-| 在线用户管理 | 已登录系统的在线用户信息监控与强制踢出操作                                                | 支持  | 支持               |
-| 定时任务   | 运行报表、任务管理(添加、修改、删除)、日志管理、执行器管理等                                      | 支持  | 仅支持任务与日志管理       |
-| 代码生成   | 多数据源前后端代码的生成（java、html、xml、sql）支持CRUD下载                              | 支持  | 仅支持单数据源          |
-| 系统接口   | 根据业务代码自动生成相关的api接口文档                                                 | 支持  | 支持               |
-| 服务监控   | 监视集群系统CPU、内存、磁盘、堆栈、在线日志、Spring相关配置等                                  | 支持  | 仅支持单机CPU、内存、磁盘监控 |
-| 缓存监控   | 对系统的缓存信息查询，命令统计等。                                                    | 支持  | 支持               |
-| 使用案例   | 系统的一些功能案例                                                            | 支持  | 不支持              |
+### 2.2 服务标签映射
 
-## 参考文档
+```mermaid
+graph TD 
+A[服务节点] --> B[专属标签]
+A1[服务-001] --> B1[人员检测标签]
 
-使用框架前请仔细阅读文档重点注意事项
-<br>
->[初始化项目 必看](https://plus-doc.dromara.org/#/ruoyi-vue-plus/quickstart/init)
->>[https://plus-doc.dromara.org/#/ruoyi-vue-plus/quickstart/init](https://plus-doc.dromara.org/#/ruoyi-vue-plus/quickstart/init)
->
->[专栏与视频 入门必看](https://plus-doc.dromara.org/#/common/column)
->>[https://plus-doc.dromara.org/#/common/column](https://plus-doc.dromara.org/#/common/column)
->
->[部署项目 必看](https://plus-doc.dromara.org/#/ruoyi-vue-plus/quickstart/deploy)
->>[https://plus-doc.dromara.org/#/ruoyi-vue-plus/quickstart/deploy](https://plus-doc.dromara.org/#/ruoyi-vue-plus/quickstart/deploy)
->
->[如何加群](https://plus-doc.dromara.org/#/common/add_group)
->>[https://plus-doc.dromara.org/#/common/add_group](https://plus-doc.dromara.org/#/common/add_group)
->
->[参考文档 Wiki](https://plus-doc.dromara.org)
->>[https://plus-doc.dromara.org](https://plus-doc.dromara.org)
+A2[服务-002] --> B3[车辆检测标签]
 
-## 软件架构图
+A3[服务-003] --> B5[船只检测标签]
+```
 
-![Plus部署架构图](https://foruda.gitee.com/images/1678981882624240692/ae2a3f3e_1766278.png "Plus部署架构图.png")
+## 3. 能力 (Ability) 体系
 
-## 如何参与贡献
+### 3.1 能力构成原理
 
-[参与贡献的方式 https://plus-doc.dromara.org/#/common/contribution](https://plus-doc.dromara.org/#/common/contribution)
+能力是由多个专业化服务组合而成的功能单元，实现复杂业务需求。
 
-## 捐献作者
-作者为兼职做开源,平时还需要工作,如果帮到了您可以请作者吃个盒饭  
-<img src="https://foruda.gitee.com/images/1678975784848381069/d8661ed9_1766278.png" width="300px" height="450px" />
-<img src="https://foruda.gitee.com/images/1678975801230205215/6f96229d_1766278.png" width="300px" height="450px" />
+**能力特征**:
 
-## 演示图例
+- **服务组合性**: 一个能力整合多个服务节点
+- **功能完整性**: 提供端到端的业务解决方案
+- **协同工作**: 多服务间协调配合完成复杂任务
 
-|                                                                                            |                                                                                            |
-|--------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
-| ![输入图片说明](https://foruda.gitee.com/images/1680077524361362822/270bb429_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680077619939771291/989bf9b6_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680077681751513929/1c27c5bd_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680077721559267315/74d63e23_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680077765638904515/1b75d4a6_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078026375951297/eded7a4b_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078237104531207/0eb1b6a7_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078254306078709/5931e22f_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078287971528493/0b9af60a_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078308138770249/8d3b6696_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078352553634393/db5ef880_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078378238393374/601e4357_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078414983206024/2aae27c1_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078446738419874/ecce7d59_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078475971341775/149e8634_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078491666717143/3fadece7_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078558863188826/fb8ced2a_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078574561685461/ae68a0b2_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078594932772013/9d8bfec6_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078626493093532/fcfe4ff6_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078643608812515/0295bd4f_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078685196286463/d7612c81_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078703877318597/56fce0bc_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078716586545643/b6dbd68f_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078734103217688/eb1e6aa6_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078759131415480/73c525d8_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078779416197879/75e3ed02_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078802329118061/77e10915_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078893627848351/34a1c342_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078928175016986/f126ec4a_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680078941718318363/b68a0f72_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680078963175518631/3bb769a1_1766278.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1735829153637063344/3c21fd4c_1419627.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1735829181303499815/4522cefa_1419627.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1735829377205259767/76a705d7_1419627.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1722959592856812900/e2d0d342_1419627.png "屏幕截图") |
-| ![输入图片说明](https://foruda.gitee.com/images/1680079274333484664/4dfdc7c0_1766278.png "屏幕截图") | ![输入图片说明](https://foruda.gitee.com/images/1680079290467458224/d6715fcf_1766278.png "屏幕截图") |
+### 3.2 能力服务架构
 
+```mermaid
+graph TD 
+A[业务能力] --> B[服务组合]
+A1[海上综合监测能力] --> B1[船只检测服务]
+A1 --> B2[人员搜救服务]
+A1 --> B3[环境异常服务]
 
+A2[城市安防能力] --> B4[人脸识别服务]
+A2 --> B5[车辆追踪服务]
+A2 --> B6[行为分析服务]
 
+A3[工业质检能力] --> B7[缺陷检测服务]
+A3 --> B8[尺寸测量服务]
+A3 --> B9[质量评估服务]
+```
 
+## 4. 场景 (Scene) 体系
 
+### 4.1 场景构成原理
 
+场景是面向具体业务需求的能力组合，通过不同能力的协调配合解决复杂问题。
 
+**场景特征**:
 
+- **能力集成性**: 整合多个不同类型的业务能力
+- **业务导向性**: 针对特定行业或应用场景定制
+- **动态适应性**: 可根据需求灵活调整能力组合
 
+### 4.2 场景能力架构
 
+```mermaid
+graph TD 
+A[业务场景] --> B[能力组合]
+A1[海事监管场景] --> B1[海上监测能力]
+A1 --> B2[违规识别能力]
+A1 --> B3[应急响应能力]
 
+A2[智慧港口场景] --> B4[货物识别能力]
+A2 --> B5[安全防护能力]
+A2 --> B6[效率优化能力]
+
+A3[海洋环保场景] --> B7[污染监测能力]
+A3 --> B8[生态评估能力]
+A3 --> B9[预警响应能力]
+```
+
+## 5. 完整体系架构图
+
+```mermaid
+graph TD 
+%% 标签层（模型固有） 
+L1[标签集合1] --> M1[模型A] 
+L2[标签集合2] --> M2[模型B] 
+L3[标签集合3] --> M3[模型C]
+%% 服务层（标签一对一）
+M1 --> S1[服务X1]
+M1 --> SM12[服务X2]
+M1 --> SM13[服务X3]
+M2 --> S2[服务Y1]
+M2 --> SM22[服务Y2]
+M2 --> SM23[服务Y3]
+M3 --> S3[服务Z1]
+M3 --> SM32[服务Z2]
+M3 --> SM33[服务Z3]
+
+%% 能力层（服务组合）
+SM12 --> AB1[能力Alpha]
+SM22 --> AB1
+SM12 --> AB2[能力Beta]
+SM32 --> AB2
+
+%% 场景层（能力组合）
+AB1 --> SC1[场景Scenario1]
+AB2 --> SC1
+AB1 --> SC2[场景Scenario2]
+AB2 --> SC2
+
+%% 应用层
+SC1 --> APP1[海事监管应用]
+SC2 --> APP2[港口管理应用]
+```
+
+## 6. 数据流转示例
+
+### 6.1 完整处理链路
+
+输入数据流: 摄像头视频 → 场景选择 → 能力分发 → 服务处理 → 模型推理 → 标签输出
+具体示例:
+
+1. 海面监控摄像头输入视频流
+2. 匹配到"海事监管场景"
+3. 场景激活"海上综合监测能力"
+4. 能力调度"船只检测服务"和"人员搜救服务"
+5. 服务调用对应模型进行推理
+6. 模型输出固定标签集合的结果
+7. 各服务结果汇总形成完整分析报告
+
+### 6.2 配置依赖关系
+
+```java
+// 完整的层次化配置结构 
+Scene(场景: 海事监管) 
+├── Abilities(能力组合) 
+│ ├── MaritimeMonitoringAbility(海上监测能力) 
+│ │ ├── Services(服务组合) 
+│ │ │ ├── ShipDetectionService(船只检测服务)
+│ │ │ │ ├── Model(yolov11-ship) 
+│ │ │ │ └── Labels([ship, fishing_boat, cargo_ship]) 
+│ │ │ └── PersonRescueService(人员搜救服务) 
+│ │ │ ├── Model(yolov8-person) 
+│ │ │ └── Labels([person, group_of_people]) 
+│ │ └── Coordination(协调逻辑) 
+│ └── ViolationRecognitionAbility(违规识别能力) 
+│ └── Services(...) 
+└── Orchestration(场景编排) 
+├── TriggerConditions(触发条件) 
+└── ResultIntegration(结果整合)
+```
+
+这样的体系结构确保了：
+
+1. **标签一致性**: 同一模型各版本标签保持一致
+2. **服务专业化**: 每个服务专注处理特定标签
+3. **能力灵活性**: 通过服务组合实现复杂功能
+4. **场景适应性**: 根据业务需求灵活配置能力组合
+
+这种分层架构既保证了系统的专业性和稳定性，又提供了足够的灵活性来应对多样化的业务需求。
+
+# 二、视频任务流程图
+
+```mermaid
+graph TD
+    A[开始视频处理] --> B[创建GPU视频任务GpuVideoTask]
+    B --> C[启动视频处理管道startVideoPipeline]
+    
+    C --> D[启动解码线程<br/>startFrameDecoder<br/>- 从视频流解码帧<br/>- 存储到RingBuffer<br/>- 按采样间隔投递AI队列]
+    C --> E[启动AI分析线程<br/>startFrameAnalyzer<br/>- 从AI队列获取帧<br/>- 执行推理<br/>- 结果存储到MetaCache]
+    C --> F[启动推流线程<br/>startStreamPusher<br/>- 从RingBuffer获取帧<br/>- 从MetaCache查询检测结果<br/>- 画框并推流]
+    
+    D --> D1[创建FFmpegFrameGrabber<br/>支持硬件加速解码]
+    D1 --> D2[持续grab图像帧<br/>按目标FPS控制]
+    D2 --> D3[将Mat存储到RingBuffer<br/>并按采样间隔放入AI队列]
+    
+    E --> E1[等待组件初始化<br/>使用CountDownLatch同步]
+    E1 --> E2[从AI队列poll帧数据]
+    E2 --> E3[执行推理processFrame<br/>调用FrameAggregator]
+    E3 --> E4[FrameAggregator处理<br/>- 支持多场景并行处理<br/>- 调用ONNX推理引擎<br/>- 过滤和合并结果]
+    E4 --> E5[将DetectionMeta<br/>存入Caffeine缓存]
+    
+    E5 --> E6{是否有检测结果?}
+    E6 -->|是| E7[提交异步任务submitAsyncTasks<br/>- 生成告警消息<br/>- 写入Redis队列]
+    E6 -->|否| E8[继续处理下一帧]
+    E7 --> E9[创建AiVideoNotificationMessage<br/>序列化后放入Redis队列<br/>ai:video:notification:queue]
+    
+    F --> F1[计算目标帧ID<br/>latestId - delayFrames]
+    F1 --> F2[从RingBuffer获取帧]
+    F2 --> F3{是否有帧数据?}
+    F3 -->|是| F4[从MetaCache查询meta<br/>或使用hold策略]
+    F3 -->|否| F5[复用上一帧输出]
+    F4 --> F6[clone Mat并画框<br/>使用drawBoxes方法]
+    F6 --> F7[编码推流<br/>使用FFmpegFrameRecorder]
+    F5 --> F7
+    F7 --> F8[继续下一帧]
+    F8 --> F1
+    
+    E7 --> G[AiVideoNotificationConsumer<br/>消费Redis队列消息]
+    G --> G1[反序列化消息<br/>AiVideoNotificationMessage]
+    G1 --> G2[处理业务逻辑handleMessage<br/>- 合并结果<br/>- 上传图片到MinIO<br/>- 记录日志<br/>- 发送通知]
+    G2 --> G3[上传原始图片<br/>到MinIO]
+    G3 --> G4[上传溯源图片<br/>到MinIO]
+    G4 --> G5[上传处理后图片<br/>到MinIO]
+    G5 --> G6[记录视频任务日志<br/>VideoTaskLog]
+    G6 --> G7[异步通知下游服务<br/>notifyDownstream]
+    
+    D2 --> H{任务是否运行中?}
+    H -->|是| D3
+    H -->|否| I[停止任务]
+    E2 --> J{任务是否运行中?}
+    J -->|是| E3
+    J -->|否| I
+    F8 --> K{任务是否运行中?}
+    K -->|是| F1
+    K -->|否| I
+    
+    I --> L[清理资源cleanup<br/>- 停止所有线程<br/>- 关闭队列<br/>- 释放Mat内存<br/>- 清理缓存]
+    L --> M[结束]
+    
+    style A fill:#e1f5fe
+    style M fill:#e8f5e8
+    style D fill:#fff3e0
+    style E fill:#fff3e0
+    style F fill:#fff3e0
+    style G fill:#f3e5f5
+    style I fill:#ffebee
+
+```
+
+# 三、核心推理设计
+
+## 1. 模块概述
+
+**inference-ai** 是河图智能推理平台的核心AI处理模块，负责视频流分析、图像处理、模型推理等核心功能。该模块基于ONNX Runtime和gRPC技术栈，支持多种AI模型的部署和推理。
+
+### 1.1 模块定位
+
+- **功能定位**: AI中台核心处理模块
+- **技术栈**: ONNX Runtime + gRPC + JavaCV（OpenCV + FFmpeg）
+- **部署方式**: Spring Boot服务
+- **主要职责**: 视频分析、图像处理、模型推理、插件扩展
+
+## 2. 整体架构设计
+
+### 2.1 核心组件架构图
+
+```mermaid
+graph TD 
+A[API Controller层] --> B[Service业务层] 
+B --> C[Runtime运行时层] 
+B --> D[ONNX推理引擎] 
+B --> E[Plugin插件管理]
+C --> F[视频管道编排器]
+C --> G[帧聚合器]
+C --> H[推理任务管理]
+
+D --> I[模型加载]
+D --> J[预处理]
+D --> K[推理执行]
+D --> L[后处理]
+
+E --> M[插件加载]
+E --> N[动态路由]
+E --> O[生命周期管理]
+
+F --> P[解码器]
+F --> Q[分析器]
+F --> R[推流器]
+
+G --> S[帧缓存]
+G --> T[批处理]
+G --> U[场景聚合]
+```
+
+### 2.2 技术栈依赖关系
+
+```mermaid
+graph LR 
+A[Spring Boot] --> B[ONNX Runtime] 
+A --> C[gRPC] 
+A --> D[OpenCV] 
+A --> E[FFmpeg] 
+A --> F[Redis] 
+A --> G[MinIO]
+B --> H[CUDA/Ascend]
+C --> I[Protocol Buffers]
+D --> J[图像绘制]
+E --> K[视频编解码、硬件加速]
+```
+
+## 3. 功能模块详解
+
+### 3.1 核心服务层 (Service Layer)
+
+#### 3.1.1 算法服务 (AlgorithmService)
+
+**主要职责**:
+
+- 视频流处理任务管理
+- 图像分析任务调度
+- 推理结果合并与优化
+- 自动化任务监控与回收
+
+**核心方法**:
+
+- `processVideo()`: 视频流分析处理
+- `processImage()`: 图像分析处理  
+- `stopProcessVideo()`: 任务停止与资源清理
+- `doProcessImageForPlugin()`: 插件图像处理
+
+#### 3.1.2 插件管理服务 (PluginManager)
+
+**主要职责**:
+
+- 动态插件加载与卸载
+- 插件生命周期管理
+- 数据库迁移脚本执行
+- Controller自动注册
+
+### 3.2 运行时层 (Runtime Layer)
+
+#### 3.2.1 视频管道编排器 (VideoPipelineOrchestrator)
+
+**架构特点**:
+
+- **统一时间线**: 保证解码、分析、推流的时间同步
+- **延迟对齐**: 通过环形缓冲区实现帧同步
+- **多任务隔离**: 每个任务独立上下文，避免帧混流
+- **资源限频**: 告警通知和日志输出频率控制
+
+#### 3.2.2 帧聚合器 (FrameAggregator)
+
+**核心功能**:
+
+- 帧批处理优化
+- 多场景结果聚合
+- 异步处理调度
+- 超时控制机制
+
+#### 3.2.3 推理任务管理 (VideoInferenceTask)
+
+**多线程池架构**:
+
+- 定时任务执行器
+- 主任务执行器
+- 批量分析执行器
+- 帧分析执行器
+
+### 3.3 ONNX推理引擎
+
+#### 3.3.1 推理引擎核心 (OnnxInferenceEngine)
+
+**核心特性**:
+
+- **多实例架构**: 支持单模型多实例并行推理
+- **设备自适应**: 自动检测CUDA/Ascend/CPU设备
+- **负载均衡**: 轮询分配模型实例
+- **预热机制**: 模型加载后的预热推理
+
+#### 3.3.2 预处理模块 (OnnxPreprocessor)
+
+**处理流程**:
+
+- letterbox缩放
+- BGR->RGB转换
+- 归一化处理
+- NCHW格式转换
+
+#### 3.3.3 后处理模块 (PostprocessDispatcher)
+
+**支持的后处理器**:
+
+- `YoloSegPostprocessor`: YOLO分割后处理
+- `YoloV5Postprocessor`: YOLOv5检测后处理
+- `YoloV8V11Postprocessor`: YOLOv8/v11后处理
+- `DetrPostprocessorStub`: DETR预留
+- `VitPostprocessorStub`: ViT预留
+
+## 4. 视频分析业务线
+
+### 4.1 视频处理流程
+
+```mermaid
+graph LR 
+A[视频源] --> B[FFmpeg解码] 
+B --> C[帧采样] 
+C --> D[AI分析队列] 
+D --> E[ONNX推理] 
+E --> F[结果后处理] 
+F --> G[跟踪补帧] 
+G --> H[推流编码] 
+H --> I[RTMP推流]
+E --> J[告警判断]
+J --> K[Redis通知]
+```
+
+### 4.2 核心处理阶段
+
+#### 阶段1: 视频解码与抽帧
+
+- 解码帧率: 20fps
+- 采样间隔: 每10帧分析一次
+- 实际分析帧率: 约2fps
+
+#### 阶段2: 帧聚合与批处理
+
+- 多场景并行处理
+- 异步结果聚合
+- 超时控制机制
+
+#### 阶段3: 推理与后处理
+
+- ONNX模型推理
+- 结果后处理分发
+- 性能监控诊断
+
+#### 阶段4: 跟踪与可视化
+
+- ByteTrack/SORT跟踪算法
+- OpenCV可视化绘制
+- 多边形和掩码处理
+
+### 4.3 告警机制
+
+#### 告警去重策略
+
+- trackId级别去重 (30分钟有效期)
+- 时间窗口限频 (最小2秒间隔)
+
+#### 告警通知流程
+
+- Redis消息队列通知
+- JSON格式消息序列化
+- 实时告警推送
+
+## 5. ONNX相关逻辑详解
+
+### 5.1 模型加载与管理
+
+#### 多实例架构设计
+
+```java
+// 每个模型版本支持多个并行实例 
+private final Map<String, List<OnnxModelSession>> modelSessions = new ConcurrentHashMap<>();
+// 实例轮询分配 
+public OnnxModelSession getNextSession(String modelVersion) { 
+    List<OnnxModelSession> sessions = modelSessions.get(modelVersion); 
+    AtomicLong counter = sessionRoundRobin.computeIfAbsent(modelVersion, k -> new AtomicLong(0)); 
+    long index = counter.getAndIncrement() % sessions.size(); 
+    return sessions.get((int) index); 
+}
+```
+
+#### 设备自适应配置
+
+- 优先级: Ascend > CUDA > CPU
+- 自动设备检测和验证
+- 多卡并行支持
+
+### 5.2 推理执行流程
+
+#### 完整推理链路
+
+1. 预处理 (Ultralytics YOLO格式)
+2. 张量构建和输入准备
+3. 模型推理执行
+4. 结果后处理分发
+5. 性能监控和诊断
+
+#### 性能优化措施
+
+- 模型预热机制
+- 批处理优化
+- 内存池化管理
+- 异步处理调度
+
+### 5.3 后处理核心算法
+
+#### YOLO分割后处理
+
+- det和proto输出解析
+- NMS过滤算法
+- 掩码生成和多边形提取
+- 跨类别处理支持
+
+#### NMS算法实现
+
+- 置信度排序
+- IOU计算与抑制
+- 跨类别NMS支持
+- 动态阈值调整
+
+## 6. 插件扩展机制
+
+### 6.1 插件架构设计
+
+```mermaid
+graph TB 
+A[PluginManager] --> B[Jar文件扫描] 
+B --> C[类加载器隔离] 
+C --> D[Spring上下文] 
+D --> E[组件注册] 
+E --> F[Controller映射] 
+E --> G[Service注入]
+```
+
+### 6.2 插件生命周期
+
+1. **插件加载**: Jar文件扫描和类加载器创建
+2. **组件扫描**: Spring组件和Mapper配置识别
+3. **上下文初始化**: 独立Spring应用上下文创建
+4. **插件注册**: AiPlugin接口实现类注册
+5. **资源清理**: 插件卸载时的资源回收
+
+## 7. 性能优化策略
+
+### 7.1 资源管理优化
+
+#### 线程池配置
+
+- 视频任务线程池 (8线程)
+- 批量分析线程池 (可配置)
+- 帧分析线程池 (批量分析线程数×2)
+
+#### 内存管理
+
+- Mat对象池化复用
+- 缓存淘汰策略 (LRU + TTL)
+- 垃圾回收优化
+
+### 7.2 推理性能优化
+
+#### 模型预热
+
+- 虚拟图像推理预热
+- GPU显存预加载
+- 多实例并发预热
+
+#### 批处理优化
+
+- 动态批处理大小调整
+- 超时控制机制
+- 队列压力控制
+
+## 8. 监控与运维
+
+### 8.1 健康检查机制
+
+#### 任务状态监控
+
+- 线程池活跃度检查
+- 队列状态监控
+- 资源使用率统计
+
+#### 自动故障恢复
+
+- 源流失效自动检测
+- 长期无帧自动停止
+- 任务异常自动重启
+
+### 8.2 日志与追踪
+
+#### 结构化日志
+
+- 性能诊断日志
+- 任务状态变更日志
+- 错误堆栈追踪
+
+## 9. 部署配置
+
+### 9.1 环境变量配置
+
+```yaml
+# 忽略不展示，查看dev.yml即可
+```
+
+### 9.2 依赖版本
+
+- protobuf: 3.25.3
+- grpc: 1.63.0
+- javacv: 1.5.9
+- onnxruntime: 1.17.3
+
+## 10. 总结
+
+**inference-ai** 模块采用了现代化的微服务架构设计，具有以下核心优势：
+
+1. **高性能**: 基于ONNX Runtime的多实例并行推理架构
+2. **高可用**: 完善的任务监控和自动故障恢复机制  
+3. **可扩展**: 插件化架构支持业务快速迭代
+4. **易运维**: 结构化日志和健康检查便于监控
+5. **标准化**: 统一的API接口和数据格式
+
+该模块为河图智能平台提供了稳定可靠的AI推理能力，支撑着视频监控、智能分析等核心业务场景。
+
+## 11.视频处理流程图
+
+```mermaid
+graph TD
+    A[视频源输入] --> B[FFmpeg解码器]
+    B --> C[帧采样器<br/>20fps→2fps]
+    C --> D[AI分析队列]
+    D --> E[ONNX推理引擎]
+    
+    E --> F[Yolo分割后处理]
+    E --> G[Yolo检测后处理]
+    E --> H[Yolov8/v11后处理]
+    
+    F --> I[NMS过滤]
+    G --> I
+    H --> I
+    
+    I --> J[ByteTrack跟踪]
+    J --> K[可视化绘制]
+    K --> L[RTMP推流]
+    
+    I --> M[告警判断]
+    M --> N[Redis通知队列]
+    N --> O[下游消费]
+    
+    P[模型管理] --> Q[多实例加载]
+    Q --> R[轮询分配]
+    R --> E
+    
+    S[插件系统] --> T[动态加载]
+    T --> U[业务扩展]
+    U --> E
+    
+    V[配置中心] --> W[参数调优]
+    W --> X[性能监控]
+    X --> Y[自动调节]
+```
+
+## 12.时序图
+
+```mermaid
+sequenceDiagram
+    participant Client as 客户端
+    participant API as API控制器
+    participant Service as 算法服务
+    participant Pipeline as 视频管道
+    participant ONNX as ONNX引擎
+    participant Redis as Redis缓存
+    participant Stream as RTMP推流
+
+    Client->>API: 启动视频分析请求
+    API->>Service: processVideo(taskId, cameraId, url)
+    Service->>Pipeline: startFrameDecoder(task, url)
+    Service->>Pipeline: startFrameAnalyzer(task)
+    
+    loop 视频处理循环
+        Pipeline->>ONNX: 提交帧进行推理
+        ONNX->>ONNX: 预处理(letterbox+NCHW)
+        ONNX->>ONNX: 模型推理执行
+        ONNX->>ONNX: 后处理(NMS+跟踪)
+        ONNX-->>Pipeline: 返回分析结果
+        
+        Pipeline->>Pipeline: 跟踪补帧处理
+        Pipeline->>Pipeline: 可视化绘制
+        Pipeline->>Stream: 推流编码发送
+        
+        alt 检测到目标
+            Pipeline->>Redis: 发送告警消息
+            Redis-->>Client: 实时告警通知
+        end
+    end
+    
+    Client->>API: 停止视频分析
+    API->>Service: stopProcessVideo(taskId)
+    Service->>Pipeline: cleanup(task)
+    Service->>ONNX: unloadModel(modelVersion)
+
+```
 

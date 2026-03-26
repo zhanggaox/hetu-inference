@@ -42,6 +42,11 @@ public class VideoTaskLogVo implements Serializable {
     private String originalImageUrl;
 
     /**
+     * 追溯图
+     */
+    private String traceabilityImageUrl;
+
+    /**
      * 处理后图片URL
      */
     private String processedImageUrl;

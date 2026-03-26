@@ -1,10 +1,10 @@
 package org.dromara.ai.service;
 
-// 已弃用 gRPC/Proto
-// import ai.Ai;
+import org.bytedeco.opencv.opencv_core.Mat;
 import org.dromara.ai.domain.ImageProcessingTask;
 import org.dromara.ai.domain.vo.AnalysisResultVo;
 import org.dromara.ai.domain.vo.CameraVo;
+import org.dromara.ai.runtime.FrameBytes;
 
 import java.io.File;
 
@@ -18,7 +18,7 @@ public interface IAlgorithmService {
     /**
      * 处理图片并返回结果
      */
-    void processImage(CameraVo camera, ImageProcessingTask task, byte[] jpegBytes);
+    int processImage(CameraVo camera, ImageProcessingTask task, byte[] jpegBytes);
 
     /**
      * 处理对比图片并返回结果
@@ -26,9 +26,9 @@ public interface IAlgorithmService {
     void processComparisonImage(CameraVo camera, ImageProcessingTask task, byte[] jpegBytes, byte[] comparisonFile);
 
     /**
-     * 处理视频并返回结果
+     * 处理视频流并返回结果
      */
-    void processVideo(Long taskId, String cameraId, String videoStreamUrl);
+    void processVideoStream(Long taskId, String cameraId, String videoStreamUrl);
 
     /**
      * 停止视频处理
@@ -43,5 +43,10 @@ public interface IAlgorithmService {
     /**
      * 插件处理图片并返回结果（已改为 AnalysisResultVo）
      */
-    AnalysisResultVo doProcessImageForPlugin(CameraVo camera, Long taskId, String frameIndex, byte[] jpegBytes, Long sceneId);
+    AnalysisResultVo doProcessImageForPlugin(CameraVo camera, Long taskId, FrameBytes frameBytes, Mat mat, Long sceneId);
+
+    /**
+     * 处理视频文件
+     */
+    void processVideoFile(Long taskId, String cameraId, String videoFileUrl, Long batchTaskItemId);
 }

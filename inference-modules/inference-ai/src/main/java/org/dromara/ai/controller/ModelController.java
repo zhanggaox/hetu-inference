@@ -69,4 +69,13 @@ public class ModelController extends BaseController {
     public R<Void> remove(@PathVariable Long[] modelIds) {
         return toAjax(modelService.deleteModelByIds(modelIds) ? 1 : 0);
     }
+    /**
+     * 模型下拉框
+     */
+    @GetMapping("/selectModel")
+    public R<List<ModelVo>> selectModel(@RequestParam(value = "name",required = false) String name) {
+        ModelBo bo = new ModelBo();
+        bo.setName(name);
+        return R.ok(modelService.selectModelList(bo));
+    }
 }

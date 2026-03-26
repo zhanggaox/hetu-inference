@@ -49,7 +49,11 @@ public class AbilityServiceImpl implements IAbilityService {
 
     @Override
     public AbilityVo queryById(Long abilityId) {
-        return abilityMapper.selectVoById(abilityId);
+        AbilityVo abilityVo = abilityMapper.selectVoById(abilityId);
+        List<AbilityServer> abilityServers = abilityServerMapper.selectList(new LambdaQueryWrapper<AbilityServer>().eq(AbilityServer::getAbilityId, abilityId));
+        List<Long> serviceIdList = abilityServers.stream().map(AbilityServer::getServerId).toList();
+        abilityVo.setServerIds(serviceIdList);
+        return abilityVo;
     }
 
     @Override
@@ -149,7 +153,7 @@ public class AbilityServiceImpl implements IAbilityService {
 
     @Override
     public List<AbilityServerVo> selectAbilityServerListByAbilityId(Long abilityId) {
-        // 频率较高，优化使用缓存
+        // 频率较高，使用缓存
         String key = String.join(":", "ability_server", "selectAbilityServerListByAbilityId", abilityId.toString());
         if (RedisUtils.hasKey(key)) {
             return RedisUtils.getCacheObject(key);

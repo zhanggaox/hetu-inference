@@ -84,7 +84,7 @@ public class MergeDrawResultService {
 
         // 创建新的结果对象
         AnalysisResultVo filteredResult = new AnalysisResultVo();
-        filteredResult.setTraceId(resp.getTraceId());
+        filteredResult.setTaskId(resp.getTaskId());
         filteredResult.setFrameId(resp.getFrameId());
         filteredResult.setCameraId(resp.getCameraId());
         filteredResult.setTimestamp(resp.getTimestamp());
@@ -134,7 +134,7 @@ public class MergeDrawResultService {
 
             for (List<AnalysisResultVo.Polygon> polygonList : polysBySceneId.values()) {
                 for (AnalysisResultVo.Polygon poly : polygonList) {
-                    Long serverId = poly.getClassId();
+                    Long serverId = poly.getServerId();
                     Set<Long> abilitiesForServer = serverToAbilitiesMap.get(serverId);
 
                     // 检查条件：在任一能力中出现且在所有能力中唯一
@@ -180,7 +180,7 @@ public class MergeDrawResultService {
 
                 for (List<AnalysisResultVo.PerClassRatios> classRatioList : classRatiosBySceneId.values()) {
                     for (AnalysisResultVo.PerClassRatios classRatio : classRatioList) {
-                        Long serverId = classRatio.getClassId();
+                        Long serverId = classRatio.getServerId();
                         Set<Long> abilitiesForServer = serverToAbilitiesMap.get(serverId);
 
                         // 检查条件：在任一能力中出现且在所有能力中唯一
@@ -336,11 +336,11 @@ public class MergeDrawResultService {
         return mergedRatio;
     }
 
-    public BufferedImage drawBounding(BufferedImage image, AnalysisResultVo result, boolean isPoly, boolean isMask) {
+    public BufferedImage drawBounding(BufferedImage image, AnalysisResultVo result, boolean isPoly, boolean isMask, boolean isFillPolyColor) {
         BufferedImage newImage = null;
 
         if (isPoly) {
-            newImage = drawBoundingPolys(image, result);
+            newImage = drawBoundingPolys(image, result, isFillPolyColor);
         }
 
         newImage = drawBoundingBoxes(newImage == null ? image : newImage, result);
@@ -409,7 +409,18 @@ public class MergeDrawResultService {
     public BufferedImage drawBoundingBoxes(BufferedImage image, AnalysisResultVo result) {
         try {
             AnalysisResultVo.ImageSize imageSize = result.getImageSize();
-            BufferedImage processedImage = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
+            int imgW = image.getWidth();
+            int imgH = image.getHeight();
+
+            // 计算缩放比例 (当前图片尺寸 / 推理结果尺寸)
+            // 防御：若 imageSize 为空或 <=0，则认为无需缩放(scale=1.0)
+            double resultW = (imageSize != null && imageSize.getWidth() > 0) ? imageSize.getWidth() : imgW;
+            double resultH = (imageSize != null && imageSize.getHeight() > 0) ? imageSize.getHeight() : imgH;
+
+            double scaleX = (double) imgW / resultW;
+            double scaleY = (double) imgH / resultH;
+
+            BufferedImage processedImage = new BufferedImage(imgW, imgH, BufferedImage.TYPE_INT_RGB);
             Graphics2D g2d = processedImage.createGraphics();
             g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -433,19 +444,20 @@ public class MergeDrawResultService {
                     // 边界框为不透明颜色
                     g2d.setColor(new Color(r, gVal, b));
 
-                    int x1 = Math.round(box.getX1());
-                    int y1 = Math.round(box.getY1());
-                    int x2 = Math.round(box.getX2());
-                    int y2 = Math.round(box.getY2());
+                    // 应用缩放
+                    int x1 = (int) Math.round(box.getX1() * scaleX);
+                    int y1 = (int) Math.round(box.getY1() * scaleY);
+                    int x2 = (int) Math.round(box.getX2() * scaleX);
+                    int y2 = (int) Math.round(box.getY2() * scaleY);
+
                     int boxWidth = x2 - x1;
                     int boxHeight = y2 - y1;
 
                     // 绘制边界框
                     g2d.drawRect(x1, y1, boxWidth, boxHeight);
 
-                    // 计算字体大小
-                    double diagonal = Math.sqrt(imageSize.getWidth() * imageSize.getWidth() +
-                                              imageSize.getHeight() * imageSize.getHeight());
+                    // 计算字体大小 (使用当前图片尺寸的对角线)
+                    double diagonal = Math.sqrt(imgW * imgW + imgH * imgH);
                     int fontSize = Math.max(14, Math.min(40, (int) (diagonal / 80)));
 
                     // 使用中文字体（不会有中文乱码）
@@ -466,8 +478,8 @@ public class MergeDrawResultService {
                     if (labelX < 0) {
                         labelX = 0;
                     }
-                    if (labelX + labelWidth > processedImage.getWidth()) {
-                        labelX = processedImage.getWidth() - labelWidth - 2;
+                    if (labelX + labelWidth > imgW) {
+                        labelX = imgW - labelWidth - 2;
                     }
                     if (labelY < labelHeight) {
                         labelY = y2 + labelHeight + 2; // 如果上方放不下，放到下方，也只留2像素间隔
@@ -497,11 +509,20 @@ public class MergeDrawResultService {
         }
     }
 
-    public BufferedImage drawBoundingPolys(BufferedImage image, AnalysisResultVo result) {
+    public BufferedImage drawBoundingPolys(BufferedImage image, AnalysisResultVo result, boolean isFillPolyColor) {
         try {
             AnalysisResultVo.ImageSize imageSize = result.getImageSize();
-//            BufferedImage processedImage = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
-            BufferedImage processedImage = new BufferedImage(imageSize.getWidth(), imageSize.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
+            int imgW = image.getWidth();
+            int imgH = image.getHeight();
+
+            // 计算缩放比例
+            double resultW = (imageSize != null && imageSize.getWidth() > 0) ? imageSize.getWidth() : imgW;
+            double resultH = (imageSize != null && imageSize.getHeight() > 0) ? imageSize.getHeight() : imgH;
+            double scaleX = (double) imgW / resultW;
+            double scaleY = (double) imgH / resultH;
+
+            // BUG FIX: 使用 image 的尺寸创建 bufferedImage，而不是 imageSize
+            BufferedImage processedImage = new BufferedImage(imgW, imgH, BufferedImage.TYPE_3BYTE_BGR);
             Graphics2D g2d = processedImage.createGraphics();
             g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2d.drawImage(image, 0, 0, null);
@@ -529,15 +550,17 @@ public class MergeDrawResultService {
                         // 创建多边形
                         int[] xPoints = new int[points.size()];
                         int[] yPoints = new int[points.size()];
-                        // 将Ai.Point转换为绘图所需的坐标数组
+                        // 将Ai.Point转换为绘图所需的坐标数组 (应用缩放)
                         for (int i = 0; i < points.size(); i++) {
-                            xPoints[i] = Math.round(points.get(i).getX());
-                            yPoints[i] = Math.round(points.get(i).getY());
+                            xPoints[i] = (int) Math.round(points.get(i).getX() * scaleX);
+                            yPoints[i] = (int) Math.round(points.get(i).getY() * scaleY);
                         }
                         // 绘制多边形
                         g2d.drawPolygon(xPoints, yPoints, points.size());
                         // 填充多边形
-                        g2d.fillPolygon(xPoints, yPoints, points.size());
+                        if (isFillPolyColor) {
+                            g2d.fillPolygon(xPoints, yPoints, points.size());
+                        }
                     }
                 }
             }
@@ -553,7 +576,10 @@ public class MergeDrawResultService {
     public BufferedImage drawBoundingMaskArea(BufferedImage image, AnalysisResultVo result) {
         try {
             AnalysisResultVo.ImageSize imageSize = result.getImageSize();
-            BufferedImage processedImage = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_3BYTE_BGR);
+            int imgW = image.getWidth();
+            int imgH = image.getHeight();
+
+            BufferedImage processedImage = new BufferedImage(imgW, imgH, BufferedImage.TYPE_3BYTE_BGR);
             Graphics2D g2d = processedImage.createGraphics();
             // 启用抗锯齿
             g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -568,8 +594,8 @@ public class MergeDrawResultService {
                 });
 
                 if (!maskInfoLines.isEmpty()) {
-                    // 改进掩码信息字体大小计算
-                    double diagonal = Math.sqrt(imageSize.getWidth() * imageSize.getWidth() + imageSize.getHeight() * imageSize.getHeight());
+                    // 改进掩码信息字体大小计算 (使用当前图对角线)
+                    double diagonal = Math.sqrt(imgW * imgW + imgH * imgH);
                     int maskFontSize = Math.max(14, Math.min(28, (int) (diagonal / 60)));
 
                     // 使用加粗字体
@@ -589,9 +615,9 @@ public class MergeDrawResultService {
                         }
                     }
 
-                    // 设置右下角位置
-                    int x = imageSize.getWidth() - maxWidth - 10; // 右边距10像素
-                    int startY = imageSize.getHeight() - 10 - (lineHeight * maskInfoLines.size()); // 下边距10像素
+                    // 设置右下角位置 (使用当前图尺寸)
+                    int x = imgW - maxWidth - 10; // 右边距10像素
+                    int startY = imgH - 10 - (lineHeight * maskInfoLines.size()); // 下边距10像素
                     int cornerRadius = 8; // 圆角半径
 
                     // 绘制半透明圆角灰色背景

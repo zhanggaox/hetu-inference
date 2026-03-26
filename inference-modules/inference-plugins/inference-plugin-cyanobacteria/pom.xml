@@ -18,7 +18,7 @@
 
 
     <build>
-        <finalName>ai_plugin_cyanobacteria</finalName>
+        <finalName>ai_plugin_szds_cyanobacteria</finalName>
     </build>
 
 </project>

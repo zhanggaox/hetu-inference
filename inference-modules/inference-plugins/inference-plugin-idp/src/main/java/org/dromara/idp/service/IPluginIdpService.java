@@ -1,5 +1,7 @@
 package org.dromara.idp.service;
 
+import org.dromara.common.mybatis.core.page.PageQuery;
+import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.idp.domain.bo.PluginIdpBo;
 import org.dromara.idp.domain.vo.PluginIdpVo;
 
@@ -20,6 +22,9 @@ public interface IPluginIdpService {
      * @return 围栏信息列表
      */
     List<PluginIdpVo> selectByCameraId(String cameraId);
+
+
+    PluginIdpVo selectVoById(Long idpId);
 
     /**
      * 新增围栏信息
@@ -44,4 +49,15 @@ public interface IPluginIdpService {
      * @return 结果
      */
     Boolean deleteById(Long idpId);
+
+    /**
+     * 分页查询围栏信息
+     *
+     * @param bo     围栏信息
+     * @param pageQuery 分页参数
+     * @return 围栏信息列表
+     */
+    TableDataInfo<PluginIdpVo> queryPageList(PluginIdpBo bo, PageQuery pageQuery);
+
+    List<PluginIdpVo> selectVoList();
 }

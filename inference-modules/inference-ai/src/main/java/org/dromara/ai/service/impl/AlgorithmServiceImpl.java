@@ -3,43 +3,47 @@ package org.dromara.ai.service.impl;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bytedeco.javacv.FFmpegFrameGrabber;
+import org.bytedeco.javacv.Java2DFrameConverter;
 import org.bytedeco.opencv.opencv_core.Mat;
-import org.dromara.ai.constant.InferenceConstant;
+import org.bytedeco.opencv.opencv_videoio.VideoCapture;
 import org.dromara.ai.domain.ImageProcessingTask;
 import org.dromara.ai.domain.MinioStorage;
 import org.dromara.ai.domain.vo.AnalysisResultVo;
 import org.dromara.ai.domain.vo.CameraVo;
 import org.dromara.ai.domain.vo.SceneVo;
-import org.dromara.ai.event.AiImageNotificationEvent;
+import org.dromara.ai.domain.vo.VideoProcessingTaskVo;
+import org.dromara.ai.enumeration.BatchTaskStatus;
+import org.dromara.ai.enumeration.ImageTaskStatus;
+import org.dromara.ai.event.AiImageNotificationMessage;
+import org.dromara.ai.event.AiVideoNotificationMessage;
 import org.dromara.ai.onnx.OnnxInferenceEngine;
 import org.dromara.ai.opencv.OpenCVDrawer;
 import org.dromara.ai.plugin.PluginManager;
 import org.dromara.ai.runtime.FrameAggregator;
 import org.dromara.ai.runtime.FrameBytes;
 import org.dromara.ai.runtime.FrameResult;
-import org.dromara.ai.runtime.GpuVideoTask;
-import org.dromara.ai.runtime.VideoPipelineOrchestratorV2;
-import org.dromara.ai.runtime.VideoPipelineOrchestratorV3;
-import org.dromara.ai.runtime.VideoPipelineOrchestratorV4;
-import org.dromara.ai.service.IAlgorithmService;
-import org.dromara.ai.service.ICameraService;
-import org.dromara.ai.service.IChannelService;
-import org.dromara.ai.service.ILabelService;
-import org.dromara.ai.service.IMinioService;
-import org.dromara.ai.service.IModelVersionService;
-import org.dromara.ai.service.ISceneService;
-import org.dromara.ai.service.IServerService;
+import org.dromara.ai.runtime.VideoInferenceTask;
+import org.dromara.ai.runtime.VideoPipelineOrchestrator;
+import org.dromara.ai.service.*;
 import org.dromara.ai.util.MinioUrlParserUtils;
-import org.dromara.common.core.utils.SpringUtils;
+import org.dromara.common.core.utils.StringUtils;
+import org.dromara.common.json.utils.JsonUtils;
 import org.dromara.common.m7s.service.M7sStreamService;
+import org.dromara.common.oss.constant.InferenceConstant;
 import org.dromara.common.redis.utils.RedisUtils;
+import org.redisson.api.RBlockingQueue;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -47,9 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-
 
 /**
  * AlgorithmServiceImpl
@@ -67,92 +69,81 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
     private final ILabelService labelService;
     private final IServerService serverService;
     private final M7sStreamService m7sStreamService;
-    private final MergeDrawResultService mergeDrawResultService;
     private final IChannelService channelService;
     private final PluginManager pluginManager;
+    private final IVideoProcessingTaskService videoProcessingTaskService;
+    private final IBatchStaticAnalysisService batchStaticAnalysisService;
 
     // 组件
     private FrameAggregator frameAggregator;
-    private Object pipelineOrchestrator; // 支持V2/V3/V4多版本
-
-    // 配置
-    @Value("${ffmpeg.take-every-n:3}")
-    private int baseTakeEveryN;
+    private VideoPipelineOrchestrator pipelineOrchestrator;
 
     @Value("${algorithm.live-enable:false}")
     private Boolean liveEnable;
 
-    @Value("${algorithm.redis-processed-ttl:180}")
-    private int redisProcessedTtl;
-
-    @Value("${ffmpeg.fps:15}")
-    private int ffmpegFps;
-
     @Value("${algorithm.batch-analysts:5}")
     private int batchAnalysts; // 并发分析线程数
 
-    @Value("${algorithm.analysis-batch-size:10}")
-    private int analysisBatchSize; // 批量分析帧图片大小
+    @Value("${algorithm.runtime.idle-stop.enabled:true}")
+    private boolean idleStopEnabled;
 
-    @Value("${algorithm.pipeline.version:v5}")
-    private String pipelineVersion; // 流水线版本：v2/v3/v4
+    @Value("${algorithm.runtime.idle-stop.timeout-ms:300000}")
+    private long idleStopTimeoutMs;
 
-    @Value("${algorithm.target-fps:15}")
-    private int targetFps;
+    @Value("${algorithm.runtime.idle-stop.check-interval-ms:30000}")
+    private long idleStopCheckIntervalMs;
+
+    // 源流URL失效（连续打开/重连失败）自动停止
+    @Value("${algorithm.runtime.idle-stop.open-fail.enabled:true}")
+    private boolean openFailStopEnabled;
+
+    @Value("${algorithm.runtime.idle-stop.open-fail.max-failures:5}")
+    private int openFailMaxFailures;
+
+    @Value("${algorithm.runtime.idle-stop.open-fail.check-interval-ms:2000}")
+    private long openFailCheckIntervalMs;
+
+    @Value("${algorithm.runtime.notify.redis.image-queue-key}")
+    private String imageQueueKey;
+
+    @Value("${algorithm.runtime.notify.redis.video-queue-key}")
+    private String videoQueueKey;
+
+    @Value("${algorithm.runtime.sample.interval-frames:6}")
+    private int sampleIntervalFrames;
+
 
     // 任务管理
-    private final Map<Long, GpuVideoTask> gpuTasks = new ConcurrentHashMap<>();
+    private final Map<Long, VideoInferenceTask> inferenceTasks = new ConcurrentHashMap<>();
 
     @PostConstruct
     public void init() {
         // 初始化组件
         this.frameAggregator = new FrameAggregator(
-            sceneService, pluginManager, mergeDrawResultService,
+            sceneService, pluginManager,
             modelVersionService, labelService, serverService, onnxInferenceEngine);
 
-        // 根据配置选择流水线版本
-        if ("v5".equalsIgnoreCase(pipelineVersion)) {
-            this.pipelineOrchestrator = new org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5(
-                cameraService, frameAggregator);
-            log.info(" AlgorithmService初始化完成: 使用VideoPipelineOrchestratorV5 (统一时间线+延迟对齐架构), targetFps={}", targetFps);
-        } else if ("v4".equalsIgnoreCase(pipelineVersion)) {
-            this.pipelineOrchestrator = new org.dromara.ai.runtime.VideoPipelineOrchestratorV4(
-                cameraService, frameAggregator, targetFps);
-            log.info(" AlgorithmService初始化完成: 使用VideoPipelineOrchestratorV4 (元数据叠加架构), targetFps={}", targetFps);
-        } else if ("v3".equalsIgnoreCase(pipelineVersion)) {
-            this.pipelineOrchestrator = new org.dromara.ai.runtime.VideoPipelineOrchestratorV3(
-                cameraService, frameAggregator, targetFps);
-            log.info(" AlgorithmService初始化完成: 使用VideoPipelineOrchestratorV3 (智能抽帧+降采样), targetFps={}", targetFps);
-        } else {
-            this.pipelineOrchestrator = new org.dromara.ai.runtime.VideoPipelineOrchestratorV2(
-                cameraService, frameAggregator, redisProcessedTtl, baseTakeEveryN, ffmpegFps, analysisBatchSize, mergeDrawResultService);
-            log.info("⚠️ AlgorithmService初始化完成: 使用VideoPipelineOrchestratorV2 (旧版本), baseTakeEveryN={}, ffmpegFps={}",
-                baseTakeEveryN, ffmpegFps);
-        }
+        this.pipelineOrchestrator = new VideoPipelineOrchestrator(cameraService, frameAggregator);
+        log.info("AlgorithmService初始化完成");
     }
 
     @Override
-    public void processVideo(Long taskId, String cameraId, String videoStreamUrl) {
+    public void processVideoStream(Long taskId, String cameraId, String videoStreamUrl) {
         log.info("开始视频处理: {}, 相机ID: {}", videoStreamUrl, cameraId);
 
         try {
-            // 检查是否有旧任务，停止
-            if (gpuTasks.containsKey(taskId)) {
-                log.warn("旧任务存在，先停止: {}", taskId);
-                GpuVideoTask old = gpuTasks.remove(taskId);
-                if (old != null) old.stop();
+            // 若存在旧任务，先完整停止
+            if (inferenceTasks.containsKey(taskId)) {
+                log.warn("旧任务存在，先停止: taskId={}", taskId);
+                stopProcessVideo(taskId);
             }
 
             // 创建新任务
-            boolean isBoundToChannel = channelService.isCameraBoundToChannel(cameraId) && liveEnable;
-            GpuVideoTask task = createGpuVideoTask(taskId, cameraId, isBoundToChannel);
+            boolean isBoundToChannel = Boolean.TRUE.equals(liveEnable) && channelService.isCameraBoundToChannel(cameraId);
+            VideoInferenceTask task = createVideoInferenceTask(taskId, cameraId, isBoundToChannel);
 
             // 启动三阶段流水线
             startVideoPipeline(task, videoStreamUrl);
-
-            // 启动任务监控
-            startTaskMonitor(task);
-
             log.info("视频处理任务启动成功: taskId={}, cameraId={}", taskId, cameraId);
 
         } catch (Exception e) {
@@ -165,65 +156,37 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
     @Override
     public void stopProcessVideo(Long taskId) {
         log.info("停止视频处理: taskId={}", taskId);
-        GpuVideoTask task = gpuTasks.remove(taskId);
-        if (task != null) {
-            try {
-                // 先停止流水线编排器中的相关组件
-                stopPipelineComponents(taskId);
 
-                // 停止GPU任务
-                task.stop();
-
-                // 确保所有相关线程都已停止
-                ensureThreadsStopped(task);
-
-                // 强制清理残留线程
-                forceCleanupThreads(taskId);
-
-                log.info("视频处理任务已完全停止: taskId={}, 活跃线程数={}", taskId, task.getActiveThreadCount());
-            } catch (Exception e) {
-                log.error("停止任务时发生异常: taskId={}", taskId, e);
-            }
-        } else {
+        VideoInferenceTask task = inferenceTasks.remove(taskId);
+        if (task == null) {
             log.warn("未找到要停止的任务: taskId={}", taskId);
+            return;
         }
-    }
 
-    /**
-     * 停止流水线中的相关组件
-     */
-    private void stopPipelineComponents(Long taskId) {
         try {
-            // 停止帧聚合器中与该任务相关的处理
+            // 停止帧聚合器/流水线内部资源
             if (frameAggregator != null) {
                 frameAggregator.cancelTask(taskId);
             }
-
-            // 停止流水线编排器中与该任务相关的处理
             if (pipelineOrchestrator != null) {
-                // 根据实际类型调用cancelTask方法或cleanup方法
-                if (pipelineOrchestrator instanceof org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) {
-                    // V5使用cleanup方法
-                    org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5 v5 = (org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) pipelineOrchestrator;
-                    GpuVideoTask task = gpuTasks.get(taskId);
-                    if (task != null) {
-                        v5.cleanup(task);
-                    }
-                } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV4) {
-                    ((VideoPipelineOrchestratorV4) pipelineOrchestrator).cancelTask(taskId);
-                } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV3) {
-                    ((VideoPipelineOrchestratorV3) pipelineOrchestrator).cancelTask(taskId);
-                } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV2) {
-                    ((VideoPipelineOrchestratorV2) pipelineOrchestrator).cancelTask(taskId);
-                }
+                pipelineOrchestrator.cleanup(task);
             }
 
-            // 清理Redis中的相关缓存
+            // 清理Redis中该任务的缓存
             cleanupTaskRedisKeys(taskId);
 
         } catch (Exception e) {
             log.warn("停止流水线组件时发生异常: taskId={}", taskId, e);
+        } finally {
+            // 停止GPU任务（线程池/队列/推流线程等）
+            try {
+                task.stop();
+            } catch (Exception e) {
+                log.warn("停止任务失败: taskId={}", taskId, e);
+            }
         }
+
+        log.info("视频处理任务已停止: taskId={}", taskId);
     }
 
     /**
@@ -235,112 +198,16 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
             Collection<String> keys = RedisUtils.keys(pattern);
             if (keys != null && !keys.isEmpty()) {
                 RedisUtils.deleteObject(keys);
-                log.info("清理Redis缓存: taskId={}, 清理数量={}", taskId, keys.size());
+                log.debug("清理Redis缓存: taskId={}, 清理数量={}", taskId, keys.size());
             }
         } catch (Exception e) {
             log.warn("清理Redis缓存失败: taskId={}", taskId, e);
         }
     }
 
-    /**
-     * 确保所有线程都已停止
-     */
-    private void ensureThreadsStopped(GpuVideoTask task) {
-        int maxWaitAttempts = 10; // 最多等待10次
-        int waitTime = 500; // 每次等待500ms
-
-        for (int i = 0; i < maxWaitAttempts; i++) {
-            if (task.isFullyStopped() && task.getActiveThreadCount() == 0) {
-                log.info("所有线程已完全停止: taskId={}, 等待次数={}", task.getTaskId(), i);
-                return;
-            }
-
-            log.info("等待线程停止: taskId={}, 尝试={}/{}, 活跃线程={}",
-                task.getTaskId(), i + 1, maxWaitAttempts, task.getActiveThreadCount());
-
-            try {
-                Thread.sleep(waitTime);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-
-        // 如果还有活跃线程，强制关闭
-        if (task.getActiveThreadCount() > 0) {
-            log.warn("强制关闭残留线程: taskId={}, 活跃线程={}",
-                task.getTaskId(), task.getActiveThreadCount());
-            forceStopThreadPools(task);
-        }
-    }
-
-    /**
-     * 强制停止线程池
-     */
-    private void forceStopThreadPools(GpuVideoTask task) {
-        try {
-            if (task.getTaskExecutor() != null && !task.getTaskExecutor().isTerminated()) {
-                task.getTaskExecutor().shutdownNow();
-            }
-            if (task.getFrameAnalysisExecutor() != null && !task.getFrameAnalysisExecutor().isTerminated()) {
-                task.getFrameAnalysisExecutor().shutdownNow();
-            }
-            if (task.getBatchAnalysisExecutor() != null && !task.getBatchAnalysisExecutor().isTerminated()) {
-                task.getBatchAnalysisExecutor().shutdownNow();
-            }
-            if (task.getScheduledTaskExecutor() != null && !task.getScheduledTaskExecutor().isTerminated()) {
-                task.getScheduledTaskExecutor().shutdownNow();
-            }
-        } catch (Exception e) {
-            log.error("强制停止线程池失败: taskId={}", task.getTaskId(), e);
-        }
-    }
-
-    /**
-     * 强制清理残留线程
-     */
-    private void forceCleanupThreads(Long taskId) {
-        try {
-            // 查找并中断与该任务相关的所有线程
-            ThreadGroup rootGroup = Thread.currentThread().getThreadGroup();
-            ThreadGroup parentGroup;
-            while ((parentGroup = rootGroup.getParent()) != null) {
-                rootGroup = parentGroup;
-            }
-
-            Thread[] threads = new Thread[rootGroup.activeCount()];
-            while (rootGroup.enumerate(threads, true) == threads.length) {
-                threads = new Thread[threads.length * 2];
-            }
-
-            int interruptedCount = 0;
-            for (Thread thread : threads) {
-                if (thread != null && thread.getName() != null &&
-                    thread.getName().contains(String.valueOf(taskId))) {
-                    try {
-                        if (thread.isAlive() && !thread.isInterrupted()) {
-                            thread.interrupt();
-                            interruptedCount++;
-                            log.info("中断残留线程: {}, 状态={}",
-                                thread.getName(), thread.getState());
-                        }
-                    } catch (Exception e) {
-                        log.warn("中断线程失败: {}", thread.getName(), e);
-                    }
-                }
-            }
-
-            if (interruptedCount > 0) {
-                log.info("已中断 {} 个残留线程: taskId={}", interruptedCount, taskId);
-            }
-        } catch (Exception e) {
-            log.error("强制清理线程失败: taskId={}", taskId, e);
-        }
-    }
-
     @Override
     public void changePushByTask(Long vTaskId, boolean push) {
-        GpuVideoTask task = gpuTasks.get(vTaskId);
+        VideoInferenceTask task = inferenceTasks.get(vTaskId);
         if (task == null) {
             log.warn("任务不存在: {}", vTaskId);
             return;
@@ -354,66 +221,108 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
     }
 
     @Override
-    public void processImage(CameraVo camera, ImageProcessingTask task, byte[] jpegBytes) {
+    public int processImage(CameraVo camera, ImageProcessingTask task, byte[] jpegBytes) {
         try {
             log.info("开始处理图片: taskId={}, cameraId={}", task.getTaskId(), task.getCameraId());
 
-            // 创建帧数据
+            // 使用帧聚合器做推理（统一走 onnx/grpc + 多场景聚合逻辑）
             FrameBytes frame = new FrameBytes(1, jpegBytes);
-
-            // 使用帧聚合器处理单帧
-            FrameResult frameResult = frameAggregator.processFrame(
-                camera, task.getTaskId(), frame).get(30, TimeUnit.SECONDS);
+            FrameResult frameResult = frameAggregator.processFrame(camera, task.getTaskId(), frame)
+                .get(30, TimeUnit.SECONDS);
 
             if (frameResult == null || frameResult.getAnalysisResult() == null) {
                 log.warn("图片处理结果为空: taskId={}", task.getTaskId());
-                return;
+                return 0;
             }
 
             AnalysisResultVo analysisResult = frameResult.getAnalysisResult();
-            if (!analysisResult.getBoxes().isEmpty()) {
-                analysisResult.setCameraId(task.getCameraId());
+            if (analysisResult == null) {
+                log.warn("图片处理结果为空: taskId={}", task.getTaskId());
+                return 0;
+            }
 
-                // 读取原始图像
-                BufferedImage originalImage;
-                try (ByteArrayInputStream bais = new ByteArrayInputStream(jpegBytes)) {
-                    originalImage = ImageIO.read(bais);
-                    if (originalImage == null) originalImage = createBlankImage(640, 480);
-                } catch (Exception ex) {
-                    log.error("读取图片失败", ex);
-                    originalImage = createBlankImage(640, 480);
+            // 没有任何可视化元素就不生成溯源图
+            boolean hasBoxes = analysisResult.getBoxes() != null && !analysisResult.getBoxes().isEmpty();
+            boolean hasPolys = analysisResult.getPolys() != null && !analysisResult.getPolys().isEmpty();
+            boolean hasMask = analysisResult.getMaskArea() != null;
+            if (!hasBoxes && !hasPolys && !hasMask) {
+                log.info("图片无目标/无可视化元素: taskId={}", task.getTaskId());
+                return 0;
+            }
+
+            analysisResult.setCameraId(task.getCameraId());
+
+            // 绘制：OpenCV 画框 + AWT 画中文（OpenCVDrawer 内部实现）
+            Mat srcMat = null;
+            try {
+                FrameBytes outFrame = frameResult.getFrameBytes();
+                if (outFrame != null) {
+                    srcMat = outFrame.getMat();
+                }
+                if (srcMat == null) {
+                    srcMat = frame.getMat();
+                }
+                if (srcMat == null || srcMat.isNull() || srcMat.empty()) {
+                    srcMat = OpenCVDrawer.jpegBytesToMat(jpegBytes);
                 }
 
-                // 绘制边界框
-                BufferedImage processedImage = mergeDrawResultService.drawBounding(originalImage, analysisResult,
-                    Boolean.TRUE.equals(camera.getIsPoly()), Boolean.TRUE.equals(camera.getIsMask()));
+                Mat drawMat = srcMat.clone();
+                try {
+                    drawForImage(camera, analysisResult, drawMat);
+                    byte[] traceabilityJpeg = OpenCVDrawer.matToJpegBytes(drawMat);
 
-                // 上传到MinIO
-                String processedFileName = analysisResult.getTraceId() + "_" + analysisResult.getFrameId() + "_traceability.jpg";
-                String traceabilityImageUrl = uploadImageToMinio(InferenceConstant.TRACEABILITY_MINIO_KEY,
-                    processedImage, camera.getCameraId(), "images", processedFileName);
+//                    String traceId = StringUtils.isNotBlank(analysisResult.getTraceId()) ? analysisResult.getTraceId() : String.valueOf(task.getTaskId());
+                    String frameId = StringUtils.isNotBlank(analysisResult.getFrameId()) ? analysisResult.getFrameId() : "1";
 
-                // 发布事件（
-                SpringUtils.context().publishEvent(new AiImageNotificationEvent(
-                    camera.getCameraId(),
-                    task.getTaskId(),
-                    analysisResult,
-                    jpegBytes,
-                    task.getLocalImageUrl(),
-                    task.getComparisonLocalImageUrl(),
-                    traceabilityImageUrl));
+//                    String processedFileName = traceId + "_" + frameId + "_traceability.jpg";
+//                    String traceabilityImageUrl = uploadJpegToMinio(
+//                        InferenceConstant.TRACEABILITY_MINIO_KEY,
+//                        traceabilityJpeg,
+//                        camera.getCameraId(),
+//                        "images",
+//                        processedFileName);
 
-                log.info("图片处理完成: taskId={}, boxes={}, traceabilityUrl={}",
-                    task.getTaskId(), analysisResult.getBoxes().size(), traceabilityImageUrl);
+//                    // 发布事件（下游可通过 traceabilityUrl 展示溯源图）
+//                    SpringUtils.context().publishEvent(new AiImageNotificationEvent(
+//                        camera.getCameraId(),
+//                        task.getTaskId(),
+//                        analysisResult,
+//                        jpegBytes,
+//                        task.getLocalImageUrl(),
+//                        task.getComparisonLocalImageUrl(),
+//                        traceabilityImageUrl));
+
+                    AiImageNotificationMessage msg = new AiImageNotificationMessage(
+                        camera.getCameraId(), task.getTaskId(), analysisResult,
+                        jpegBytes, traceabilityJpeg, Integer.parseInt(frameId)
+                    );
+
+                    String payload = JsonUtils.toJsonString(msg);
+                    RBlockingQueue<String> q = RedisUtils.getClient().getBlockingQueue(imageQueueKey);
+                    q.offer(payload);
+
+                    log.info("图像告警消息入队成功: taskId={}, frameId={}, queueKey={}", task.getTaskId(), frameId, imageQueueKey);
+
+                } finally {
+                    try {
+                        drawMat.release();
+                    } catch (Throwable ignore) {
+                    }
+                }
+
+            } finally {
+                // srcMat 可能来自 frameBytes 缓存，通常不建议在这里 release；仅在我们自行解码创建时由上游/GC处理即可。
             }
+
         } catch (Exception e) {
             log.error("图片处理失败: taskId={}", task.getTaskId(), e);
             throw new RuntimeException("图片处理失败: " + e.getMessage(), e);
         }
+        return 1;
     }
 
     @Override
-    public AnalysisResultVo doProcessImageForPlugin(CameraVo camera, Long taskId, String frameIndex, byte[] jpegBytes, Long sceneId) {
+    public AnalysisResultVo doProcessImageForPlugin(CameraVo camera, Long taskId, FrameBytes frameBytes, Mat mat, Long sceneId) {
         log.info("处理插件图片: taskId={}, sceneId={}", taskId, sceneId);
 
         Set<Long> modelVersionIds = sceneService.getModelVersionIdsBySceneIds(Collections.singletonList(sceneId));
@@ -422,9 +331,6 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
             return new AnalysisResultVo();
         }
 
-        // 创建帧数据
-        FrameBytes frame = new FrameBytes(Integer.parseInt(frameIndex), jpegBytes);
-
         // 处理服务场景
         SceneVo scene = sceneService.queryById(sceneId);
         if (scene == null) {
@@ -432,55 +338,88 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
             return new AnalysisResultVo();
         }
 
-        // 将 byte[] 转换为 Mat
-        Mat mat = OpenCVDrawer.jpegBytesToMat(jpegBytes);
-        return frameAggregator.processServiceScene(camera, taskId, frame, scene, mat);
+        return frameAggregator.processServiceScene(camera, taskId, frameBytes, scene, mat);
     }
 
     @Override
-    public void processComparisonImage(CameraVo camera, ImageProcessingTask task, byte[] originalImageBytes, byte[] comparisonImageBytes) {
+    public void processComparisonImage(CameraVo camera, ImageProcessingTask task,
+                                       byte[] originalImageBytes, byte[] comparisonImageBytes) {
         try {
-            log.info("开始处理对比图像: taskId={}, 相机ID: {}", task.getTaskId(), task.getCameraId());
+            log.info("开始处理对比图像: taskId={}, cameraId={}", task.getTaskId(), task.getCameraId());
 
-            Map<String, Object> resultMap = doComparisonProcess(camera, task.getTaskId().toString(), originalImageBytes, comparisonImageBytes);
+            // 目前对比任务：以“对比图”作为推理与可视化目标图（原图用于溯源/留存）
+            FrameBytes frame = new FrameBytes(1, comparisonImageBytes);
+            FrameResult frameResult = frameAggregator.processFrame(camera, task.getTaskId(), frame)
+                .get(30, TimeUnit.SECONDS);
 
-            if (resultMap == null) {
+            if (frameResult == null || frameResult.getAnalysisResult() == null) {
                 log.warn("对比图像处理结果为空: taskId={}", task.getTaskId());
                 return;
             }
 
-            AnalysisResultVo resp = (AnalysisResultVo) resultMap.get("newResult");
+            AnalysisResultVo resp = frameResult.getAnalysisResult();
+            boolean hasBoxes = resp.getBoxes() != null && !resp.getBoxes().isEmpty();
+            boolean hasPolys = resp.getPolys() != null && !resp.getPolys().isEmpty();
+            boolean hasMask = resp.getMaskArea() != null;
 
-            if (resp != null && !resp.getPolys().isEmpty()) {
-                resp.setCameraId(task.getCameraId());
+            if (!hasBoxes && !hasPolys && !hasMask) {
+                log.info("对比图无目标/无可视化元素: taskId={}", task.getTaskId());
+                return;
+            }
 
-                BufferedImage comparisonImage;
-                try (ByteArrayInputStream bais = new ByteArrayInputStream(comparisonImageBytes)) {
-                    comparisonImage = ImageIO.read(bais);
-                    if (comparisonImage == null) comparisonImage = createBlankImage(640, 480);
-                } catch (Exception ex) {
-                    log.error("读取对比图片失败", ex);
-                    comparisonImage = createBlankImage(640, 480);
+            resp.setCameraId(task.getCameraId());
+
+            Mat srcMat = null;
+            try {
+                FrameBytes outFrame = frameResult.getFrameBytes();
+                if (outFrame != null) {
+                    srcMat = outFrame.getMat();
+                }
+                if (srcMat == null) {
+                    srcMat = frame.getMat();
+                }
+                if (srcMat == null || srcMat.isNull() || srcMat.empty()) {
+                    srcMat = OpenCVDrawer.jpegBytesToMat(comparisonImageBytes);
                 }
 
-                BufferedImage processedImage = mergeDrawResultService.drawBounding(comparisonImage, resp,
-                    true, Boolean.TRUE.equals(camera.getIsMask()));
-                String processedFileName = resp.getTraceId() + "_" + resp.getFrameId() + "_traceability.jpg";
-                String traceabilityImageUrl = uploadImageToMinio(InferenceConstant.TRACEABILITY_MINIO_KEY,
-                    processedImage, camera.getCameraId(), "images", processedFileName);
+                Mat drawMat = srcMat.clone();
+                try {
+                    // 对比任务默认也绘制多边形（若存在），mask 按相机配置
+                    drawForImage(camera, resp, drawMat);
+                    byte[] traceabilityJpeg = OpenCVDrawer.matToJpegBytes(drawMat);
 
-//                SpringUtils.context().publishEvent(new AiImageNotificationEvent(
-//                    camera.getCameraId(),
-//                    task.getTaskId(),
-//                    (Ai.AnalysisResult) resultMap.get("originalResp"),
-//                    resp,
-//                    comparisonImageBytes,
-//                    task.getLocalImageUrl(),
-//                    task.getComparisonLocalImageUrl(),
-//                    traceabilityImageUrl,
-//                    false));
+//                    String traceId = StringUtils.isNotBlank(resp.getTraceId()) ? resp.getTraceId() : String.valueOf(task.getTaskId());
+                    String frameId = StringUtils.isNotBlank(resp.getFrameId()) ? resp.getFrameId() : "1";
 
-                log.info("对比图像处理完成: taskId={}, polys={}", task.getTaskId(), resp.getPolys().size());
+//                    String processedFileName = traceId + "_" + frameId + "_traceability.jpg";
+//                    String traceabilityImageUrl = uploadJpegToMinio(
+//                        InferenceConstant.TRACEABILITY_MINIO_KEY,
+//                        traceabilityJpeg,
+//                        camera.getCameraId(),
+//                        "images",
+//                        processedFileName);
+
+
+                    AiImageNotificationMessage msg = new AiImageNotificationMessage(
+                        camera.getCameraId(), task.getTaskId(), resp,
+                        originalImageBytes, traceabilityJpeg, Integer.parseInt(frameId)
+                    );
+
+                    String payload = JsonUtils.toJsonString(msg);
+                    RBlockingQueue<String> q = RedisUtils.getClient().getBlockingQueue(imageQueueKey);
+                    q.offer(payload);
+
+                    log.info("图像对比告警消息入队成功: taskId={}, frameId={}, queueKey={}", task.getTaskId(), frameId, imageQueueKey);
+
+                } finally {
+                    try {
+                        drawMat.release();
+                    } catch (Throwable ignore) {
+                    }
+                }
+
+            } finally {
+                // 同上：srcMat 可能来自 frameBytes 缓存，通常不在这里 release
             }
 
         } catch (Exception e) {
@@ -489,103 +428,283 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
         }
     }
 
+
+    @Async
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void processVideoFile(Long taskId, String cameraId, String videoFileUrl, Long batchTaskItemId) {
+        log.info("开始处理视频文件：taskId={}, cameraId={}, videoFileUrl={}", taskId, cameraId, videoFileUrl);
+
+        File videoFile = null;
+        FFmpegFrameGrabber grabber = null;
+        Java2DFrameConverter converter = null;
+
+        try {
+            // 下载视频文件到临时目录
+            videoFile = minioService.downloadToTempFile(videoFileUrl, ".mp4");
+            if (videoFile == null || !videoFile.exists()) {
+                log.error("视频文件下载失败或不存在：taskId={}, videoFileUrl={}", taskId, videoFileUrl);
+                return;
+            }
+
+            log.info("视频文件下载完成：{}, 大小：{} bytes", videoFile.getAbsolutePath(), videoFile.length());
+
+            // 使用 FFmpegFrameGrabber 打开视频文件
+            grabber = new FFmpegFrameGrabber(videoFile.getAbsolutePath());
+            grabber.setFormat("mp4"); // 明确指定格式
+
+            // 配置 FFmpeg 参数
+            grabber.start();
+
+            converter = new Java2DFrameConverter();
+
+            // 获取视频信息
+            int frameCount = grabber.getLengthInFrames();
+            double fps = grabber.getFrameRate();
+            int width = grabber.getImageWidth();
+            int height = grabber.getImageHeight();
+
+            log.info("视频信息：总帧数={}, FPS={}x{}, 时长约={}秒",
+                frameCount, fps, width + "x" + height,
+                fps > 0 ? frameCount / fps : 0);
+
+            // 获取相机配置
+            CameraVo camera = cameraService.getCameraById(cameraId);
+            if (camera == null) {
+                log.error("相机不存在：cameraId={}", cameraId);
+                return;
+            }
+
+            // 创建任务（复用视频流任务结构）
+            VideoInferenceTask task = createVideoInferenceTask(taskId, cameraId, false);
+
+            // 计算抽帧间隔，使用配置文件中的采样间隔帧数
+            int frameInterval = sampleIntervalFrames;
+            log.info("抽帧间隔：每{}帧抽取 1 帧", frameInterval);
+
+            int processedCount = 0;
+            int frameNumber = 0;
+
+            while (true) {
+                // 读取帧（FFmpeg 返回的是 Frame 对象）
+                org.bytedeco.javacv.Frame frame = grabber.grabImage();
+                if (frame == null) {
+                    log.info("视频读取结束：taskId={}, 总帧数={}, 处理帧数={}", taskId, frameCount, processedCount);
+                    break;
+                }
+
+                // 检查任务是否被停止
+                if (!task.isRunning()) {
+                    log.info("任务已被停止：taskId={}", taskId);
+                    break;
+                }
+
+                // 按间隔抽帧处理
+                if (frameNumber % frameInterval == 0) {
+                    try {
+                        // 将 Frame 转换为 BufferedImage
+                        java.awt.image.BufferedImage bufferedImage = converter.getBufferedImage(frame);
+
+                        // 调试：读取原始像素数据
+                        if (log.isDebugEnabled()) {
+                            byte[] pixels = (byte[]) bufferedImage.getRaster().getDataElements(0, 0,
+                                Math.min(10, bufferedImage.getWidth()),
+                                Math.min(10, bufferedImage.getHeight()), null);
+                            log.debug("左上角原始像素数据 [0-9]: B={}, G={}, R={}, B={}, G={}, R={}, B={}, G={}, R={}, B={}",
+                                pixels[0] & 0xFF, pixels[1] & 0xFF, pixels[2] & 0xFF,
+                                pixels[3] & 0xFF, pixels[4] & 0xFF, pixels[5] & 0xFF,
+                                pixels[6] & 0xFF, pixels[7] & 0xFF, pixels[8] & 0xFF,
+                                pixels[9] & 0xFF);
+                        }
+
+                        // 将 BufferedImage 转换为 JPEG 字节数组
+                        byte[] jpegBytes;
+                        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                            ImageIO.write(bufferedImage, "jpg", baos);
+                            jpegBytes = baos.toByteArray();
+                        }
+
+                        if (jpegBytes != null && jpegBytes.length > 0) {
+                            // 创建 FrameBytes 对象
+                            FrameBytes frameBytes = new FrameBytes(frameNumber, jpegBytes);
+
+                            // 如果需要 Mat 对象，可以从 BufferedImage 转换
+                            frameBytes.setMat(OpenCVDrawer.bufferedImageToMat(bufferedImage));
+
+                            // 使用帧聚合器处理（同步调用，等待推理完成）
+                            try {
+                                FrameResult frameResult = frameAggregator.processFrame(camera, taskId, frameBytes)
+                                    .get(30, TimeUnit.SECONDS);
+
+                                if (frameResult != null && frameResult.getAnalysisResult() != null) {
+                                    AnalysisResultVo analysisResult = frameResult.getAnalysisResult();
+
+                                    // 只有当有检测结果时才处理
+                                    boolean hasBoxes = analysisResult.getBoxes() != null && !analysisResult.getBoxes().isEmpty();
+                                    boolean hasPolys = analysisResult.getPolys() != null && !analysisResult.getPolys().isEmpty();
+                                    boolean hasMask = analysisResult.getMaskArea() != null;
+
+                                    if (hasBoxes || hasPolys || hasMask) {
+                                        log.info("检测到目标：taskId={}, frame={}, boxes={}, polys={}, mask={}",
+                                            taskId, frameNumber,
+                                            analysisResult.getBoxes() != null ? analysisResult.getBoxes().size() : 0,
+                                            analysisResult.getPolys() != null ? analysisResult.getPolys().size() : 0,
+                                            hasMask ? "yes" : "no");
+
+                                        analysisResult.setCameraId(cameraId);
+
+                                        // 设置原图尺寸信息（用于坐标缩放计算）
+                                        analysisResult.setOriginalWidth(bufferedImage.getWidth());
+                                        analysisResult.setOriginalHeight(bufferedImage.getHeight());
+                                        analysisResult.setScaleRatio(1.0); // 视频文件处理不需要缩放
+
+                                        // 绘制结果
+                                        Mat srcMat = null;
+                                        try {
+                                            // BufferedImage 转 Mat
+                                            srcMat = OpenCVDrawer.bufferedImageToMat(bufferedImage);
+
+                                            // 克隆 Mat 用于绘制
+                                            Mat drawMat = srcMat.clone();
+                                            try {
+                                                // 在 Mat 上绘制
+                                                drawForImage(camera, analysisResult, drawMat);
+
+                                                // 直接使用 OpenCVDrawer.matToJpegBytes 转换（与 processImage 保持一致）
+                                                byte[] traceabilityJpeg = OpenCVDrawer.matToJpegBytes(drawMat);
+
+                                                // 构建消息并发送到队列
+                                                AiVideoNotificationMessage msg = new AiVideoNotificationMessage(
+                                                    cameraId,
+                                                    taskId,
+                                                    analysisResult,
+                                                    jpegBytes,
+                                                    traceabilityJpeg,
+                                                    frameNumber
+                                                );
+
+                                                String payload = JsonUtils.toJsonString(msg);
+                                                RBlockingQueue<String> q = RedisUtils.getClient().getBlockingQueue(videoQueueKey);
+                                                q.offer(payload);
+
+                                                log.debug("视频帧告警消息入队成功：taskId={}, frameId={}", taskId, frameNumber);
+
+                                            } finally {
+                                                if (drawMat != null) {
+                                                    drawMat.release();
+                                                }
+                                            }
+
+                                        } finally {
+                                            if (srcMat != null) {
+                                                srcMat.release();
+                                            }
+                                        }
+                                    }
+                                }
+
+                                processedCount++;
+
+                                // 每处理 100 帧记录一次日志
+                                if (processedCount % 100 == 0) {
+                                    log.info("视频处理进度：{}/{} ({}%)",
+                                        processedCount, frameCount / frameInterval,
+                                        (processedCount * 100.0) / (frameCount / frameInterval));
+                                }
+
+                            } catch (Exception e) {
+                                log.error("处理视频帧失败：taskId={}, frame={}", taskId, frameNumber, e);
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.error("转换视频帧为 JPEG 失败：taskId={}, frame={}", taskId, frameNumber, e);
+                    }
+                }
+
+                frameNumber++;
+            }
+
+            log.info("视频文件处理完成：taskId={}, 总帧数={}, 处理帧数={}", taskId, frameCount, processedCount);
+
+            // 处理任务删除
+            videoProcessingTaskService.deleteTasksById(taskId);
+
+            // 更新静态任务状态
+            batchStaticAnalysisService.updateBatchItemStatus(batchTaskItemId, BatchTaskStatus.COMPLETED);
+
+        } catch (Exception e) {
+            log.error("处理视频文件失败：taskId={}", taskId, e);
+            // 更新静态任务状态
+            batchStaticAnalysisService.updateBatchItemStatus(batchTaskItemId, BatchTaskStatus.FAILED);
+        } finally {
+            // 释放 FFmpeg 资源
+            if (grabber != null) {
+                try {
+                    grabber.stop();
+                    grabber.release();
+                    log.debug("FFmpeg grabber 已释放：taskId={}", taskId);
+                } catch (Exception e) {
+                    log.warn("释放 FFmpeg grabber 失败：{}", e.getMessage());
+                }
+            }
+
+            // 关闭转换器
+            if (converter != null) {
+                try {
+                    converter.close();
+                } catch (Exception e) {
+                    log.warn("关闭转换器失败：{}", e.getMessage());
+                }
+            }
+
+            // 删除临时文件
+            if (videoFile != null && videoFile.exists()) {
+                try {
+                    if (videoFile.delete()) {
+                        log.debug("临时视频文件已删除：{}", videoFile.getAbsolutePath());
+                    } else {
+                        log.warn("临时视频文件删除失败：{}", videoFile.getAbsolutePath());
+                    }
+                } catch (Exception e) {
+                    log.warn("删除临时视频文件失败：{}", e.getMessage());
+                }
+            }
+        }
+    }
+
     // --------------- 私有方法 ---------------
 
     /**
-     * 创建GPU视频任务
+     * 创建视频分析任务
      */
-    private GpuVideoTask createGpuVideoTask(Long taskId, String cameraId, boolean isBoundToChannel) {
-        GpuVideoTask task = new GpuVideoTask(taskId, cameraId, isBoundToChannel, batchAnalysts);
-
-        // 初始化队列（V4使用原始分辨率，减小队列容量）
-        task.setAiQueue(new LinkedBlockingQueue<>(30));
-        task.setBatchAnalysisQueue(new LinkedBlockingQueue<>(analysisBatchSize * 2));
-
-        if (isBoundToChannel) {
-            task.setPushDelayQueue(new LinkedBlockingQueue<>(500));
-            task.setPushStreamQueue(new LinkedBlockingQueue<>(1200));
-            task.setPushWriterQueue(new LinkedBlockingQueue<>(1200));
-        } else {
-            task.setPushDelayQueue(new LinkedBlockingQueue<>(50));
-        }
-
-        // 设置动态抽帧间隔
-        task.getDynamicTakeEveryN().set(baseTakeEveryN);
-
-        gpuTasks.put(taskId, task);
+    private VideoInferenceTask createVideoInferenceTask(Long taskId, String cameraId, boolean isBoundToChannel) {
+        VideoInferenceTask task = new VideoInferenceTask(taskId, cameraId, isBoundToChannel, batchAnalysts);
+        inferenceTasks.put(taskId, task);
         return task;
     }
 
     /**
      * 启动视频处理管道
      */
-    private void startVideoPipeline(GpuVideoTask task, String videoStreamUrl) {
+    private void startVideoPipeline(VideoInferenceTask task, String videoStreamUrl) {
         log.info("启动视频管道: taskId={}, cameraId={}, boundToChannel={}",
             task.getTaskId(), task.getCameraId(), task.isBoundToChannel());
 
-        // 根据编排器类型调用相应方法
-        if (pipelineOrchestrator instanceof org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) {
-            org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5 v5 = (org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) pipelineOrchestrator;
-            v5.startFrameDecoder(task, videoStreamUrl);
-            v5.startFrameAnalyzer(task);
-            if (task.isBoundToChannel()) {
-                String pushUrl = getValidPushUrl(task.getCameraId());
-                if (pushUrl != null) {
-                    task.getScheduledTaskExecutor().schedule(() -> {
-                        log.info("延迟5秒后启动推流: taskId={}", task.getTaskId());
-                        v5.startStreamPusher(task, pushUrl);
-                    }, 5, TimeUnit.SECONDS);
-                }
-            }
-        } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV4) {
-            VideoPipelineOrchestratorV4 v4 = (VideoPipelineOrchestratorV4) pipelineOrchestrator;
-            v4.startFrameDecoder(task, videoStreamUrl);
-            v4.startFrameAnalyzer(task);
-            if (task.isBoundToChannel()) {
-                String pushUrl = getValidPushUrl(task.getCameraId());
-                if (pushUrl != null) {
-                    task.getScheduledTaskExecutor().schedule(() -> {
-                        log.info("延迟5秒后启动推流: taskId={}", task.getTaskId());
-                        v4.startStreamPusher(task, pushUrl);
-                    }, 5, TimeUnit.SECONDS);
-                }
-            }
-        } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV3) {
-            VideoPipelineOrchestratorV3 v3 = (VideoPipelineOrchestratorV3) pipelineOrchestrator;
-            v3.startFrameDecoder(task, videoStreamUrl);
-            v3.startFrameAnalyzer(task);
-            if (task.isBoundToChannel()) {
-                String pushUrl = getValidPushUrl(task.getCameraId());
-                if (pushUrl != null) {
-                    task.getScheduledTaskExecutor().schedule(() -> {
-                        log.info("延迟5秒后启动推流: taskId={}", task.getTaskId());
-                        v3.startStreamPusher(task, pushUrl);
-                    }, 5, TimeUnit.SECONDS);
-                }
-            }
-        } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV2) {
-            VideoPipelineOrchestratorV2 v2 = (VideoPipelineOrchestratorV2) pipelineOrchestrator;
-            v2.startFrameDecoder(task, videoStreamUrl);
-            v2.startFrameAnalyzer(task);
-            if (task.isBoundToChannel()) {
-                String pushUrl = getValidPushUrl(task.getCameraId());
-                if (pushUrl != null) {
-                    task.getScheduledTaskExecutor().schedule(() -> {
-                        log.info("延迟5秒后启动推流: taskId={}", task.getTaskId());
-                        v2.startStreamPusher(task, pushUrl);
-                    }, 5, TimeUnit.SECONDS);
-                }
+        pipelineOrchestrator.startFrameDecoder(task, videoStreamUrl);
+        pipelineOrchestrator.startFrameAnalyzer(task);
+
+        // 源流长期无有效帧自动停止（默认5分钟）
+        startIdleStopMonitor(task);
+
+        if (task.isBoundToChannel()) {
+            String pushUrl = getValidPushUrl(task.getCameraId());
+            if (pushUrl != null) {
+                task.getScheduledTaskExecutor().schedule(() -> {
+                    log.info("延迟5秒后启动推流: taskId={}", task.getTaskId());
+                    pipelineOrchestrator.startStreamPusher(task, pushUrl);
+                }, 5, TimeUnit.SECONDS);
             }
         }
-    }
-
-    /**
-     * 启动任务监控
-     */
-    private void startTaskMonitor(GpuVideoTask task) {
-        task.getTaskExecutor().submit(() -> {
-            monitorGpuTask(task);
-        });
     }
 
     /**
@@ -786,8 +905,183 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
 
     // --------------- 工具方法 ---------------
 
+
+    // ======================== 源流无有效帧自动停止 ========================
+
+    /**
+     * 若源流连续指定时长未获取到任何有效帧，则自动停止该任务并尝试关闭摄像头。
+     * 注意：停止动作在独立线程触发，避免在 ScheduledExecutor 自身线程内调用 task.stop() 引发自等待。
+     */
+    private void startIdleStopMonitor(VideoInferenceTask task) {
+        if (task == null) return;
+
+        // 两类自动停止：
+        // 1) 源流URL失效/重连失败：连续 N 次打开失败 => 立刻停止
+        // 2) 源流URL有效但长期无有效帧：连续 timeoutMs 无有效帧 => 停止
+        if (!idleStopEnabled && !openFailStopEnabled) {
+            return;
+        }
+
+        final long taskId = task.getTaskId();
+        final String cameraId = task.getCameraId();
+
+        // 统一调度周期：优先满足‘URL失效’快速释放资源
+        long intervalMs = idleStopCheckIntervalMs;
+        if (openFailStopEnabled) {
+            intervalMs = Math.min(intervalMs, openFailCheckIntervalMs);
+        }
+        if (intervalMs < 500) intervalMs = 500;
+
+        // 任务刚启动时尽快开始监控（尤其是URL失效场景）
+        long initialDelayMs = Math.min(1000, intervalMs);
+
+        task.getScheduledTaskExecutor().scheduleAtFixedRate(() -> {
+            try {
+                if (!task.isRunning()) {
+                    return;
+                }
+
+                // --- 1) URL失效/重连失败：连续打开失败次数达到阈值 => 停止 ---
+                int openFailCount = -1;
+                if (openFailStopEnabled) {
+                    openFailCount = pipelineOrchestrator.getConsecutiveOpenFailureCount(taskId);
+                    if (openFailCount >= openFailMaxFailures) {
+                        boolean first = pipelineOrchestrator.markAutoStopTriggered(taskId);
+                        if (!first) {
+                            return;
+                        }
+                        log.warn("[AUTO_STOP][URL_INVALID] taskId={}, cameraId={}, openFailCount={}>= {}, 将停止任务并关闭摄像头", taskId, cameraId, openFailCount, openFailMaxFailures);
+                        new Thread(() -> {
+                            try {
+                                stopProcessVideo(taskId);
+                            } catch (Exception e) {
+                                log.error("[AUTO_STOP][URL_INVALID] 停止任务失败: taskId={}, {}", taskId, e.getMessage(), e);
+                            }
+                            try {
+                                tryCloseCamera(cameraId);
+                            } catch (Exception e) {
+                                log.warn("[AUTO_STOP][URL_INVALID] 关闭摄像头失败: cameraId={}, {}", cameraId, e.getMessage());
+                            }
+                        }, "AutoStop-UrlFail-" + taskId).start();
+                        return;
+                    }
+                }
+
+                // --- 2) URL有效但长期无有效帧：连续 timeoutMs 无有效帧 => 停止 ---
+                if (idleStopEnabled) {
+                    long noValidFrameMs = pipelineOrchestrator.getNoValidFrameDurationMs(taskId);
+                    if (noValidFrameMs >= idleStopTimeoutMs) {
+                        // 要求“URL有效”：至少成功连接过一次，并且当前不是‘连续打开失败’状态
+                        long lastConnectOk = pipelineOrchestrator.getLastConnectOkEpochMs(taskId);
+                        boolean urlLooksValid = lastConnectOk > 0 && (!openFailStopEnabled || openFailCount <= 0);
+
+                        if (!urlLooksValid) {
+                            // 尚未成功连接（或正在持续打开失败），交给URL失效逻辑处理
+                            return;
+                        }
+
+                        boolean first = pipelineOrchestrator.markAutoStopTriggered(taskId);
+                        if (!first) {
+                            return;
+                        }
+                        log.warn("[AUTO_STOP][NO_FRAME] taskId={}, cameraId={}, noValidFrameMs={}>= {}, 将停止任务并关闭摄像头", taskId, cameraId, noValidFrameMs, idleStopTimeoutMs);
+                        new Thread(() -> {
+//                            try {
+//                                stopProcessVideo(taskId);
+//                            } catch (Exception e) {
+//                                log.error("[AUTO_STOP][NO_FRAME] 停止任务失败: taskId={}, {}", taskId, e.getMessage(), e);
+//                            }
+                            try {
+                                tryCloseCamera(cameraId);
+                            } catch (Exception e) {
+                                log.warn("[AUTO_STOP][NO_FRAME] 关闭摄像头失败: cameraId={}, {}", cameraId, e.getMessage());
+                            }
+                        }, "AutoStop-NoFrame-" + taskId).start();
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[AUTO_STOP] monitor tick error: taskId={}, {}", taskId, e.getMessage());
+            }
+        }, initialDelayMs, intervalMs, TimeUnit.MILLISECONDS);
+
+        log.info("[AUTO_STOP] monitor started: taskId={}, cameraId={}, idleEnabled={}, idleTimeoutMs={}, openFailEnabled={}, openFailMax={}, intervalMs={}",
+            taskId, cameraId, idleStopEnabled, idleStopTimeoutMs, openFailStopEnabled, openFailMaxFailures, intervalMs);
+    }
+
+    /**
+     * 尝试通过 cameraService 关闭/停用摄像头。由于不同版本接口方法名可能不同，采用反射兼容。
+     */
+    private void tryCloseCamera(String cameraId) {
+        if (cameraId == null) return;
+
+        cameraService.updateCameraEnable(cameraId, false);
+    }
+
+
+    /**
+     * 图片任务绘制：OpenCV 画框/多边形/Mask；中文标签由 OpenCVDrawer 内部使用 AWT 绘制。
+     */
+    private void drawForImage(CameraVo camera, AnalysisResultVo result, Mat image) {
+        if (image == null || image.isNull() || image.empty()) {
+            return;
+        }
+
+        boolean hasBoxes = result != null && result.getBoxes() != null && !result.getBoxes().isEmpty();
+        boolean hasPolys = result != null && result.getPolys() != null && !result.getPolys().isEmpty();
+        boolean hasMask = result != null && result.getMaskArea() != null;
+
+        if (hasBoxes) {
+            boolean hasServerName = false;
+            try {
+                for (AnalysisResultVo.BBox b : result.getBoxes()) {
+                    if (b != null && StringUtils.isNotBlank(b.getServerName())) {
+                        hasServerName = true;
+                        break;
+                    }
+                }
+            } catch (Exception ignore) {
+            }
+
+            if (hasServerName) {
+                OpenCVDrawer.drawBoundingBoxesByServerChinese(image, result);
+            } else {
+                OpenCVDrawer.drawBoundingBoxes(image, result);
+            }
+        }
+
+        // 多边形：相机开启 poly 且结果存在 poly
+        if (Boolean.TRUE.equals(camera.getIsPoly()) && hasPolys) {
+            OpenCVDrawer.drawPolygons(image, result);
+        }
+
+        // mask：相机开启 mask 且结果存在 maskArea
+        if (Boolean.TRUE.equals(camera.getIsMask()) && hasMask) {
+            OpenCVDrawer.drawMaskArea(image, result);
+        }
+    }
+
+    /**
+     * 直接上传 JPG bytes 到 MinIO（避免 Mat->BufferedImage->JPG 的额外转换）。
+     */
+    private String uploadJpegToMinio(String configKey, byte[] jpgBytes, String cameraId,
+                                     String accessTypePrefix, String fileName) {
+        if (jpgBytes == null || jpgBytes.length == 0) {
+            return null;
+        }
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(jpgBytes)) {
+            MinioStorage storage = minioService.uploadInputStream(configKey, bais, accessTypePrefix, cameraId, fileName);
+            if (storage != null) {
+                return MinioUrlParserUtils.buildUrl(InferenceConstant.ORIGINAL_MINIO_KEY,
+                    storage.getBucketName(), storage.getObjectName());
+            }
+        } catch (Exception e) {
+            log.warn("MinIO JPG上传失败: {}", e.getMessage());
+        }
+        return null;
+    }
+
     private void startPushByTask(Long vTaskId) {
-        GpuVideoTask task = gpuTasks.get(vTaskId);
+        VideoInferenceTask task = inferenceTasks.get(vTaskId);
         if (task == null) {
             log.warn("startPushByTask 未找到: {}", vTaskId);
             return;
@@ -798,16 +1092,7 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
         }
         String pushUrl = getValidPushUrl(task.getCameraId());
         if (pushUrl != null) {
-            // 启动推流管道 - 根据类型调用
-            if (pipelineOrchestrator instanceof org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) {
-                ((org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) pipelineOrchestrator).startStreamPusher(task, pushUrl);
-            } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV4) {
-                ((VideoPipelineOrchestratorV4) pipelineOrchestrator).startStreamPusher(task, pushUrl);
-            } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV3) {
-                ((VideoPipelineOrchestratorV3) pipelineOrchestrator).startStreamPusher(task, pushUrl);
-            } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV2) {
-                ((VideoPipelineOrchestratorV2) pipelineOrchestrator).startStreamPusher(task, pushUrl);
-            }
+            pipelineOrchestrator.startStreamPusher(task, pushUrl);
             log.info("推流启动成功: taskId={}, pushUrl={}", vTaskId, maskSensitiveInfo(pushUrl));
         } else {
             log.error("推流地址无效，无法启动推流: taskId={}", vTaskId);
@@ -815,7 +1100,7 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
     }
 
     private void stopPushByTask(Long vTaskId) {
-        GpuVideoTask task = gpuTasks.get(vTaskId);
+        VideoInferenceTask task = inferenceTasks.get(vTaskId);
         if (task == null) {
             log.warn("stopPushByTask 未找到: {}", vTaskId);
             return;
@@ -823,172 +1108,6 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
         if (task.isBoundToChannel()) {
             task.safeStopPushStream();
             log.info("推流已停止: taskId={}", vTaskId);
-        }
-    }
-
-    private void monitorGpuTask(GpuVideoTask task) {
-        log.info("启动任务监控: taskId={}, boundToChannel={}", task.getTaskId(), task.isBoundToChannel());
-
-        long startTime = System.currentTimeMillis();
-        int errorCount = 0;
-        final int MAX_ERRORS = 10; // 最多允许10次错误
-        long lastDecodeCheckTime = 0;
-        long decodeCheckInterval = 15000; // 抽帧进程检查间隔15秒
-        int consecutiveDecodeFails = 0; // 连续失败次数
-        final int MAX_CONSECUTIVE_FAILS = 2; // 连续失败2次才重启
-
-        while (task.isRunning() && !Thread.currentThread().isInterrupted()) {
-            try {
-                // 检查队列是否正常
-                if (!task.checkQueuesInitialized()) {
-                    log.error("队列未正常初始化: taskId={}", task.getTaskId());
-                    errorCount++;
-                    if (errorCount > MAX_ERRORS) {
-                        log.error("错误次数过多，停止任务: taskId={}", task.getTaskId());
-                        task.stop();
-                        break;
-                    }
-                    // 尝试重新初始化队列
-                    reinitializeQueues(task);
-                }
-
-                long currentTime = System.currentTimeMillis();
-
-                // 定期状态报告
-                if (currentTime - startTime > 10000) {
-                    int aiQueueSize = task.getAiQueue() != null ? task.getAiQueue().size() : 0;
-                    int pushQueueSize = task.getPushStreamQueueSize();
-                    int writerQueueSize = task.getPushWriterQueueSize();
-
-                    int queuedFrame = task.getLastQueuedFrameNumber().get();
-                    int analyzedFrame = task.getLastAnalyzedFrameNumber().get();
-                    int pushedFrame = task.getLastPushedFrameNumber().get();
-
-                    log.info("任务状态: taskId={}, AI队列={}, 推流队列={}, 写入队列={}, 抽帧={}, 分析={}, 推流={}, AI延迟={}帧, 推流延迟={}帧",
-                        task.getTaskId(), aiQueueSize, pushQueueSize, writerQueueSize,
-                        queuedFrame, analyzedFrame, pushedFrame,
-                        queuedFrame - analyzedFrame, queuedFrame - pushedFrame);
-
-                    startTime = currentTime;
-                    errorCount = 0; // 重置错误计数
-                }
-
-                // 抽帧进程监控 - 间隔检查，避免频繁重启
-                if (currentTime - lastDecodeCheckTime > decodeCheckInterval) {
-                    lastDecodeCheckTime = currentTime;
-
-                    // V5使用dummy process，不需要检查isAlive()
-                    boolean isV5 = pipelineOrchestrator instanceof org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5;
-                    boolean grabAlive = isV5 ? true : (task.getGrabProcess() != null && task.getGrabProcess().isAlive());
-                    int lastQueuedFrame = task.getLastQueuedFrameNumber().get();
-
-                    // 检查Ring或AI队列是否有数据流动
-                    if (!isV5 && !grabAlive && lastQueuedFrame == 0) {
-                        consecutiveDecodeFails++;
-                        log.warn("抽帧进程检测失败: taskId={}, 连续失败次数={}/{}",
-                            task.getTaskId(), consecutiveDecodeFails, MAX_CONSECUTIVE_FAILS);
-
-                        // 连续失败多次才真正重启
-                        if (consecutiveDecodeFails >= MAX_CONSECUTIVE_FAILS && task.isRunning()) {
-                            log.warn("抽帧进程停止，准备重启: taskId={}", task.getTaskId());
-                            String source = cameraService.getCameraById(task.getCameraId()).getStreamUrl();
-                            // 根据类型调用startFrameDecoder
-            task.getTaskExecutor().submit(() -> {
-                                if (pipelineOrchestrator instanceof org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) {
-                                    ((org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5) pipelineOrchestrator).startFrameDecoder(task, source);
-                                } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV4) {
-                                    ((VideoPipelineOrchestratorV4) pipelineOrchestrator).startFrameDecoder(task, source);
-                                } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV3) {
-                                    ((VideoPipelineOrchestratorV3) pipelineOrchestrator).startFrameDecoder(task, source);
-                                } else if (pipelineOrchestrator instanceof VideoPipelineOrchestratorV2) {
-                                    ((VideoPipelineOrchestratorV2) pipelineOrchestrator).startFrameDecoder(task, source);
-                                }
-                            });
-                            consecutiveDecodeFails = 0; // 重置计数
-                        }
-                    } else {
-                        // 重置失败计数
-                        if (consecutiveDecodeFails > 0) {
-                            log.info("抽帧进程恢复正常: taskId={}, 已抽取{}帧", task.getTaskId(), lastQueuedFrame);
-                            consecutiveDecodeFails = 0;
-                        }
-                    }
-                }
-
-                // 推流编码器监控
-                if (task.isBoundToChannel()) {
-                    boolean isV5 = pipelineOrchestrator instanceof org.dromara.ai.runtime.v5.VideoPipelineOrchestratorV5;
-                    if (isV5) {
-                        Thread pushThread = task.getPushStreamThread();
-                        boolean pushThreadAlive = pushThread != null && pushThread.isAlive();
-                        if (!pushThreadAlive && task.isPushStreamActive() && task.isRunning()) {
-                            log.warn("推流线程停止: taskId={}", task.getTaskId());
-                        }
-                    } else {
-                        boolean pushEncoderAlive = task.getPushEncoderProcess() != null && task.getPushEncoderProcess().isAlive();
-                        if (!pushEncoderAlive && task.isPushStreamActive() && task.isRunning()) {
-                            log.warn("推流编码器停止: taskId={}", task.getTaskId());
-                            // 编码器会在循环中自动重启
-                        }
-                    }
-                }
-
-                // 添加任务停止的检查
-                if (!task.isRunning()) {
-                    log.info("任务停止标志已设置，退出监控: taskId={}", task.getTaskId());
-                    break;
-                }
-
-                Thread.sleep(5000);
-
-            } catch (InterruptedException ie) {
-                log.info("监控线程被中断: taskId={}", task.getTaskId());
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception e) {
-                log.error("监控线程异常: taskId={}", task.getTaskId(), e);
-                errorCount++;
-
-                if (errorCount > MAX_ERRORS) {
-                    log.error("监控线程异常次数过多，停止任务: taskId={}", task.getTaskId());
-                    task.stop();
-                    break;
-                }
-
-                sleepQuiet(5000);
-            }
-        }
-
-        long duration = System.currentTimeMillis() - startTime;
-        log.info("监控线程退出: taskId={}, 运行时长={}ms, 总错误次数={}",
-            task.getTaskId(), duration, errorCount);
-    }
-
-    /**
-     * 重新初始化队列
-     */
-    private void reinitializeQueues(GpuVideoTask task) {
-        try {
-            log.warn("尝试重新初始化队列: taskId={}", task.getTaskId());
-
-            if (task.getAiQueue() == null) {
-                task.setAiQueue(new LinkedBlockingQueue<>(30));
-            }
-
-            if (task.isBoundToChannel()) {
-                if (task.getPushWriterQueue() == null) {
-                    task.setPushWriterQueue(new LinkedBlockingQueue<>(1200));
-                }
-                if (task.getPushStreamQueue() == null) {
-                    task.setPushStreamQueue(new LinkedBlockingQueue<>(1200));
-                }
-            }
-
-            log.info("队列重新初始化完成: taskId={}, {}",
-                task.getTaskId(), task.getQueueStatus());
-
-        } catch (Exception e) {
-            log.error("重新初始化队列失败: taskId={}", task.getTaskId(), e);
         }
     }
 

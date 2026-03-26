@@ -12,13 +12,20 @@ import org.dromara.common.core.utils.MapstructUtils;
 import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.collection.CollUtil;
+import org.dromara.ai.domain.vo.LabelImportVo;
+import org.dromara.common.core.exception.ServiceException;
+import org.dromara.common.core.utils.ValidatorUtils;
 import org.dromara.common.redis.utils.RedisUtils;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -60,7 +67,7 @@ public class LabelServiceImpl implements ILabelService {
      */
     @Override
     public LabelVo selectLabelById(Long labelId) {
-        String key = String.join(":", "label", "selectLabelById", labelId.toString());
+        String key = getRedisKey("selectLabelById", labelId.toString());
         if (RedisUtils.hasKey(key)) {
             return RedisUtils.getCacheObject(key);
         }
@@ -95,7 +102,7 @@ public class LabelServiceImpl implements ILabelService {
     }
 
     @Override
-    public Map<Integer, Float> getLabelListConfByModelId(Long modelId) {
+    public Map<String, Float> getLabelListConfByModelId(Long modelId) {
         String key = getRedisKey("getLabelListConfByModelId", modelId);
         if (RedisUtils.hasKey(key)) {
             return RedisUtils.getCacheObject(key);
@@ -104,7 +111,10 @@ public class LabelServiceImpl implements ILabelService {
         LambdaQueryWrapper<Label> lqw = new LambdaQueryWrapper<>();
         lqw.eq(Label::getModelId, modelId);
         List<LabelVo> labelVoList = labelMapper.selectVoList(lqw);
-        Map<Integer, Float> confMap = labelVoList.stream().filter(f -> Objects.nonNull(f.getConf())).collect(Collectors.toMap(LabelVo::getClassId, LabelVo::getConf));
+
+        Map<String, Float> confMap = labelVoList.stream()
+            .filter(f -> Objects.nonNull(f.getConf()) && Objects.nonNull(f.getClassId()))
+            .collect(Collectors.toMap(f -> String.valueOf(f.getClassId()), LabelVo::getConf));
 
         RedisUtils.setCacheObject(key, confMap, Duration.ofSeconds(60));
 
@@ -112,8 +122,8 @@ public class LabelServiceImpl implements ILabelService {
     }
 
     @Override
-    public List<LabelVo> selectLabel() {
-       return labelMapper.selectVoList(null);
+    public List<LabelVo> selectLabel(String className) {
+        return labelMapper.selectVoList(new LambdaQueryWrapper<Label>().like(StringUtils.isNotEmpty(className), Label::getClassName, className));
 
     }
 
@@ -158,6 +168,10 @@ public class LabelServiceImpl implements ILabelService {
         Label label = MapstructUtils.convert(labelBo, Label.class);
         validEntityBeforeUpdate(label);
         labelMapper.updateById(label);
+
+        String key = getRedisKey("*");
+        RedisUtils.deleteKeys(key);
+
         return MapstructUtils.convert(label, LabelVo.class);
     }
 
@@ -235,4 +249,75 @@ public class LabelServiceImpl implements ILabelService {
                 .toArray(String[]::new));
     }
 
+    @Override
+    public List<String> selectModelNameByLabelIds(Set<Long> labelIds) {
+        return labelMapper.selectModelNameByLabelIds(labelIds);
+    }
+
+    /**
+     * 导入标签数据
+     *
+     * @param labelImportVos 标签导入对象列表
+     * @param updateSupport  是否更新已存在的标签
+     * @return 导入结果
+     */
+    @Override
+    public String importLabel(List<LabelImportVo> labelImportVos, Boolean updateSupport) {
+        if (CollUtil.isEmpty(labelImportVos)) {
+            throw new ServiceException("导入数据不能为空！");
+        }
+        int successNum = 0;
+        int failureNum = 0;
+        StringBuilder successMsg = new StringBuilder();
+        StringBuilder failureMsg = new StringBuilder();
+
+        for (LabelImportVo labelImportVo : labelImportVos) {
+            try {
+                // 验证是否存在这个标签
+                LabelVo labelVo = this.selectByModelAndClassId(labelImportVo.getModelId(), labelImportVo.getClassId());
+                if (Objects.isNull(labelVo)) {
+                    LabelBo labelBo = BeanUtil.toBean(labelImportVo, LabelBo.class);
+                    ValidatorUtils.validate(labelBo);
+                    this.insertLabel(labelBo);
+                    successNum++;
+                    successMsg.append("<br/>").append(successNum).append("、标签 ").append(labelBo.getClassName()).append(" 导入成功");
+                } else if (updateSupport) {
+                    LabelBo labelBo = BeanUtil.toBean(labelImportVo, LabelBo.class);
+                    labelBo.setLabelId(labelVo.getLabelId());
+                    ValidatorUtils.validate(labelBo);
+                    this.updateLabel(labelBo);
+                    successNum++;
+                    successMsg.append("<br/>").append(successNum).append("、标签 ").append(labelBo.getClassName()).append(" 更新成功");
+                } else {
+                    failureNum++;
+                    failureMsg.append("<br/>").append(failureNum).append("、标签 ").append(labelImportVo.getClassName()).append(" 已存在");
+                }
+            } catch (Exception e) {
+                failureNum++;
+                String msg = "<br/>" + failureNum + "、标签 " + labelImportVo.getClassName() + " 导入失败：";
+                failureMsg.append(msg).append(e.getMessage());
+            }
+        }
+        if (failureNum > 0) {
+            failureMsg.insert(0, "导入失败！共 " + failureNum + " 条数据格式不正确，错误如下：");
+            throw new ServiceException(failureMsg.toString());
+        } else {
+            successMsg.insert(0, "数据已全部导入成功！共 " + successNum + " 条，数据如下：");
+        }
+        return successMsg.toString();
+    }
+
+    @Override
+    public List<Long> getSceneLabelIds(Long sceneId) {
+        String key = getRedisKey("getSceneLabelIds", sceneId.toString());
+        if (RedisUtils.hasKey(key)) {
+            return RedisUtils.getCacheObject(key);
+        }
+
+        List<Long> labelIds = labelMapper.selectLabelIdsBySceneId(sceneId);
+
+        RedisUtils.setCacheObject(key, labelIds, Duration.ofSeconds(60));
+
+        return labelIds;
+    }
 }

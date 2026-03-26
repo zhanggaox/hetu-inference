@@ -62,18 +62,36 @@ public class YoloSegPostprocessor implements ModelPostprocessor {
             throw new IllegalArgumentException("YOLO-seg proto output missing or type mismatch (expect float[][][][])");
         }
 
-        float[][] det = OutputAdapter.toDetNxF(detObj);
-        if (det == null || det.length == 0) {
-            return emptyResult(ctx);
-        }
-
+        // det 的 layout 在不同导出下可能是 [1][F][N] 或 [1][N][F]，而 seg(end2end) 内置 NMS 还会把 det 变成 xyxy+conf+cls+coeff
+        // 因此先解析 proto 拿到 nm，再按 expectedF 做强约束适配 det。
         float[][][][] p4 = (float[][][][]) protoObj;   // [1][nm][mh][mw]
         float[][][] proto = p4[0];
         int nm = proto.length;
         int mh = proto[0].length;
         int mw = proto[0][0].length;
 
+        boolean builtInNms = getMetaBool(ctx, "nms", "builtInNms", "hasNms", "skipNms");
+
+        // end2end(seg 内置 NMS) 常见输出：每行 [x1,y1,x2,y2,conf,classId, coeff(nm)]
+        // expectedFEnd2End = 6 + nm
+        int expectedFEnd2End = 6 + nm;
+
+        float[][] det = toDetNxFSeg(detObj, builtInNms ? expectedFEnd2End : -1);
+        if (det == null || det.length == 0) {
+            return emptyResult(ctx);
+        }
+
         int F = det[0].length;
+
+        // 进入 end2end 分支（仅当 builtInNms=true 且 F 恰好匹配 6+nm）
+        if (builtInNms && F == expectedFEnd2End) {
+            return processEnd2End(ctx, det, proto, nm, mh, mw);
+        }
+        // [1][nm][mh][mw]
+        proto = p4[0];
+        nm = proto.length;
+        mh = proto[0].length;
+        mw = proto[0][0].length;
 
         // 推断 nc 与是否含 obj
         int ncMeta = parseIntMeta(ctx, "modelNc", "yoloNc", -1);
@@ -215,8 +233,6 @@ public class YoloSegPostprocessor implements ModelPostprocessor {
 
         // 3) NMS
         boolean agnosticNms = getMetaBool(ctx, "agnostic_nms", "agnosticNms");
-        boolean builtInNms = getMetaBool(ctx, "nms", "builtInNms", "hasNms", "skipNms");
-
         List<OnnxInferenceResult.DetectionBox> keptModel;
         if (builtInNms) {
             keptModel = candidates;
@@ -247,36 +263,256 @@ public class YoloSegPostprocessor implements ModelPostprocessor {
             keptOrig.add(new OnnxInferenceResult.DetectionBox(x1, y1, x2, y2, b.getConfidence(), b.getClassId()));
         }
 
-        // 5) mask + polygon（按实例）
+        // 5) mask + polygon
+        // - polygons：按实例输出（每个框一个轮廓）
+        // - masks：按类别输出 union mask（避免同类多实例重叠重复计数），并计算类别占比 ratio
         OnnxInferenceResult out = new OnnxInferenceResult();
         out.setImageWidth(ctx.getPre().getOriginalWidth());
         out.setImageHeight(ctx.getPre().getOriginalHeight());
         out.setBoxes(keptOrig);
 
-        // 以 model-space 的 keptModel 顺序生成 mask（与 coeffMap 对齐），再写入 polygons/masks
+        Map<Integer, byte[][]> unionByClass = new HashMap<>();
+
+        // 以 model-space 的 keptModel 顺序生成实例 mask（与 coeffMap 对齐），再写入 polygons，并 union 到对应类别
         for (OnnxInferenceResult.DetectionBox bm : keptModel) {
             float[] coeff = coeffMap.get(bm);
             if (coeff == null) continue;
 
-            // 生成原图分辨率的二值 mask
-            byte[][] maskData = buildInstanceMaskBinary(coeff, proto, mh, mw, ctx, bm);
+            // 生成原图分辨率的二值实例 mask
+            byte[][] inst = buildInstanceMaskBinary(coeff, proto, mh, mw, ctx, bm);
 
-            // ratio（占整张原图像素比例）
-            float ratio = calcRatio(maskData);
-            OnnxInferenceResult.Mask m = new OnnxInferenceResult.Mask(bm.getClassId(), ratio);
-            m.setMaskData(maskData);
-            out.getMasks().add(m);
+            // union 到对应 classId
+            byte[][] uni = unionByClass.computeIfAbsent(bm.getClassId(),
+                k -> new byte[out.getImageHeight()][out.getImageWidth()]);
+            orInto(uni, inst);
 
-            // polygon：从 mask 提取最大外轮廓；失败则退化为 box
-            OnnxInferenceResult.Polygon poly = buildPolygonFromMaskOrBox(maskData,
+            // polygon：从实例 mask 提取最大外轮廓；失败则退化为 box
+            OnnxInferenceResult.Polygon poly = buildPolygonFromMaskOrBox(inst,
                 bm, ctx.getPre().getGain(), ctx.getPre().getPadX(), ctx.getPre().getPadY(),
                 out.getImageWidth(), out.getImageHeight());
             out.getPolygons().add(poly);
         }
 
+        // 生成按类别的 mask + ratio
+        List<Integer> classIds = new ArrayList<>(unionByClass.keySet());
+        Collections.sort(classIds);
+        for (Integer cid : classIds) {
+            byte[][] uni = unionByClass.get(cid);
+            float ratio = calcRatio(uni);
+            OnnxInferenceResult.Mask m = new OnnxInferenceResult.Mask(cid, ratio);
+            m.setMaskData(uni);
+            out.getMasks().add(m);
+        }
+
+        return out;
+
+    }
+
+
+    /**
+     * end2end(seg 内置 NMS) 分支：
+     * det: [N][6+nm]，每行 [x1,y1,x2,y2,conf,classId, coeff(nm)]
+     * proto: [nm][mh][mw]
+     */
+    private OnnxInferenceResult processEnd2End(PostprocessContext ctx,
+                                               float[][] det,
+                                               float[][][] proto,
+                                               int nm, int mh, int mw) {
+
+        int modelW = ctx.getPre().getModelWidth();
+        int modelH = ctx.getPre().getModelHeight();
+
+        // conf 可能是 logits：若出现 <0 或 >1，则对 conf 做 sigmoid
+        boolean sigmoidConf = false;
+        for (int i = 0; i < Math.min(det.length, 16); i++) {
+            float[] o = det[i];
+            if (o == null || o.length < 6) continue;
+            float v = o[4];
+            if (v < 0.0f || v > 1.0f) { sigmoidConf = true; break; }
+        }
+
+        List<OnnxInferenceResult.DetectionBox> keptModel = new ArrayList<>(Math.min(det.length, 256));
+        IdentityHashMap<OnnxInferenceResult.DetectionBox, float[]> coeffMap = new IdentityHashMap<>();
+
+        for (float[] o : det) {
+            if (o == null || o.length < 6 + nm) continue;
+
+            float x1 = o[0], y1 = o[1], x2 = o[2], y2 = o[3];
+            float conf = o[4];
+            if (sigmoidConf) conf = sigmoid(conf);
+
+            if (conf < ctx.getConfThres()) continue;
+
+            int classId;
+            try {
+                classId = (int) Math.round(o[5]);
+            } catch (Throwable t) {
+                classId = 0;
+            }
+
+            // targetClasses 过滤
+            if (ctx.getTargetClasses() != null && ctx.getTargetClasses().length > 0) {
+                boolean hit = false;
+                for (int tid : ctx.getTargetClasses()) {
+                    if (tid == classId) { hit = true; break; }
+                }
+                if (!hit) continue;
+            }
+
+            x1 = clamp(x1, 0, modelW - 1);
+            y1 = clamp(y1, 0, modelH - 1);
+            x2 = clamp(x2, 0, modelW - 1);
+            y2 = clamp(y2, 0, modelH - 1);
+            if (x2 <= x1 || y2 <= y1) continue;
+
+            OnnxInferenceResult.DetectionBox b = new OnnxInferenceResult.DetectionBox(x1, y1, x2, y2, conf, classId);
+            keptModel.add(b);
+
+            float[] coeff = new float[nm];
+            System.arraycopy(o, 6, coeff, 0, nm);
+            coeffMap.put(b, coeff);
+        }
+
+        if (keptModel.isEmpty()) return emptyResult(ctx);
+
+        // 按置信度排序并应用 topK/maxDet（此处不做 NMS，因为模型内置）
+        keptModel.sort(Comparator.comparing(OnnxInferenceResult.DetectionBox::getConfidence).reversed());
+
+        int topK = ctx.getTopK();
+        if (topK > 0 && keptModel.size() > topK) {
+            keptModel = new ArrayList<>(keptModel.subList(0, topK));
+        }
+        int maxDet = ctx.getMaxDet();
+        if (maxDet > 0 && keptModel.size() > maxDet) {
+            keptModel = new ArrayList<>(keptModel.subList(0, maxDet));
+        }
+
+        // scale_boxes：模型坐标 -> 原图坐标
+        List<OnnxInferenceResult.DetectionBox> keptOrig = new ArrayList<>(keptModel.size());
+        for (OnnxInferenceResult.DetectionBox b : keptModel) {
+            float ox1 = (b.getX1() - ctx.getPre().getPadX()) / ctx.getPre().getGain();
+            float oy1 = (b.getY1() - ctx.getPre().getPadY()) / ctx.getPre().getGain();
+            float ox2 = (b.getX2() - ctx.getPre().getPadX()) / ctx.getPre().getGain();
+            float oy2 = (b.getY2() - ctx.getPre().getPadY()) / ctx.getPre().getGain();
+
+            ox1 = clamp(ox1, 0, ctx.getPre().getOriginalWidth() - 1);
+            oy1 = clamp(oy1, 0, ctx.getPre().getOriginalHeight() - 1);
+            ox2 = clamp(ox2, 0, ctx.getPre().getOriginalWidth() - 1);
+            oy2 = clamp(oy2, 0, ctx.getPre().getOriginalHeight() - 1);
+
+            if (ox2 <= ox1 || oy2 <= oy1) continue;
+            keptOrig.add(new OnnxInferenceResult.DetectionBox(ox1, oy1, ox2, oy2, b.getConfidence(), b.getClassId()));
+        }
+
+        // 输出：boxes(最终框)、polygons(按实例)、masks(按类别 union + ratio)
+        OnnxInferenceResult out = new OnnxInferenceResult();
+        out.setImageWidth(ctx.getPre().getOriginalWidth());
+        out.setImageHeight(ctx.getPre().getOriginalHeight());
+        out.setBoxes(keptOrig);
+
+        Map<Integer, byte[][]> unionByClass = new HashMap<>();
+
+        for (OnnxInferenceResult.DetectionBox bm : keptModel) {
+            float[] coeff = coeffMap.get(bm);
+            if (coeff == null) continue;
+
+            byte[][] inst = buildInstanceMaskBinary(coeff, proto, mh, mw, ctx, bm);
+
+            byte[][] uni = unionByClass.computeIfAbsent(bm.getClassId(),
+                k -> new byte[out.getImageHeight()][out.getImageWidth()]);
+            orInto(uni, inst);
+
+            OnnxInferenceResult.Polygon poly = buildPolygonFromMaskOrBox(inst,
+                bm, ctx.getPre().getGain(), ctx.getPre().getPadX(), ctx.getPre().getPadY(),
+                out.getImageWidth(), out.getImageHeight());
+            out.getPolygons().add(poly);
+        }
+
+        List<Integer> classIds = new ArrayList<>(unionByClass.keySet());
+        Collections.sort(classIds);
+        for (Integer cid : classIds) {
+            byte[][] uni = unionByClass.get(cid);
+            float ratio = calcRatio(uni);
+            OnnxInferenceResult.Mask m = new OnnxInferenceResult.Mask(cid, ratio);
+            m.setMaskData(uni);
+            out.getMasks().add(m);
+        }
+
         return out;
     }
 
+    /**
+     * seg 专用 det 适配：
+     * - float[][][] 可能是 [1][F][N] 也可能是 [1][N][F]（end2end 内置 NMS 常见）
+     * - 若提供 expectedF，则优先用 expectedF 判定布局并必要时转置
+     */
+    private static float[][] toDetNxFSeg(Object detObj, int expectedF) {
+        if (detObj == null) return null;
+
+        if (detObj instanceof float[][][]) {
+            float[][][] a3 = (float[][][]) detObj;
+            if (a3.length == 0) return null;
+            float[][] m = a3[0];
+            if (m == null || m.length == 0) return null;
+
+            int A = m.length;
+            int B = m[0].length;
+
+            // 若 expectedF 命中：优先判定
+            if (expectedF > 0) {
+                if (B == expectedF) return m; // [N][F]
+                if (A == expectedF) {         // [F][N] -> transpose
+                    float[][] det = new float[B][A];
+                    for (int f = 0; f < A; f++) for (int i = 0; i < B; i++) det[i][f] = m[f][i];
+                    return det;
+                }
+            }
+
+            // 启发式：F 一般较小（<=512），N 较大
+            if (B <= 512 && A > B) return m; // [N][F]
+            if (A <= 512 && B > A) {         // [F][N] -> transpose
+                float[][] det = new float[B][A];
+                for (int f = 0; f < A; f++) for (int i = 0; i < B; i++) det[i][f] = m[f][i];
+                return det;
+            }
+            return m;
+        }
+
+        if (detObj instanceof float[][]) {
+            float[][] m = (float[][]) detObj;
+            if (m.length == 0) return null;
+            int A = m.length;
+            int B = m[0].length;
+
+            if (expectedF > 0) {
+                if (B == expectedF) return m;
+                if (A == expectedF) {
+                    float[][] det = new float[B][A];
+                    for (int f = 0; f < A; f++) for (int i = 0; i < B; i++) det[i][f] = m[f][i];
+                    return det;
+                }
+            }
+            return m;
+        }
+
+        // fallback
+        return OutputAdapter.toDetNxF(detObj);
+    }
+
+    /** union |= inst（inst!=0 的位置置 1） */
+    private static void orInto(byte[][] union, byte[][] inst) {
+        if (union == null || inst == null) return;
+        int h = Math.min(union.length, inst.length);
+        if (h <= 0) return;
+        int w = Math.min(union[0].length, inst[0].length);
+        for (int y = 0; y < h; y++) {
+            byte[] ur = union[y];
+            byte[] ir = inst[y];
+            for (int x = 0; x < w; x++) {
+                if (ir[x] != 0) ur[x] = 1;
+            }
+        }
+    }
     private static OnnxInferenceResult emptyResult(PostprocessContext ctx) {
         OnnxInferenceResult out = new OnnxInferenceResult();
         if (ctx != null && ctx.getPre() != null) {

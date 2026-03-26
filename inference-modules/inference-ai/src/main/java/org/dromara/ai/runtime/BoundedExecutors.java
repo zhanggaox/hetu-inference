@@ -109,11 +109,13 @@ public class BoundedExecutors {
     /**
      * 提交告警任务
      */
-    public void submitNotify(Runnable task) {
+    public boolean submitNotify(Runnable task) {
         try {
             notifyExecutor.execute(task);
+            return true;
         } catch (RejectedExecutionException e) {
             log.warn("告警任务被拒绝（队列满）");
+            return false;
         }
     }
     

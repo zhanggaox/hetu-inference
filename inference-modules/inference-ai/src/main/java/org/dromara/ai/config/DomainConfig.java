@@ -6,6 +6,7 @@ import org.springframework.boot.autoconfigure.flyway.FlywayProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 import javax.sql.DataSource;
 
@@ -15,8 +16,9 @@ import javax.sql.DataSource;
  * @author zhanggaoxue
  * @since 2025-11-20  11:51:11
  */
+@EnableScheduling
 @Configuration
-@EnableConfigurationProperties({FlywayProperties.class, EngineProperties.class})
+@EnableConfigurationProperties({FlywayProperties.class, EngineProperties.class, OnnxProperties.class})
 public class DomainConfig {
 
     @Bean(initMethod = "migrate")

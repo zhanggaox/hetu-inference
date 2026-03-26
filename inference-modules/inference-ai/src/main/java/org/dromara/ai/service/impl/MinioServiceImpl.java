@@ -120,6 +120,81 @@ public class MinioServiceImpl implements IMinioService {
     }
 
     @Override
+    public File downloadToTempFile(String fileUrl, String suffix) {
+        // 创建URL，根据imageurl下载图片存到本地tempDir路径下，返回下载后文件的全路径
+        try {
+            // 创建URL对象
+            java.net.URL url = new java.net.URL(fileUrl);
+
+            // 打开连接
+            java.net.HttpURLConnection connection = (java.net.HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+
+            // 获取输入流
+            java.io.InputStream inputStream = connection.getInputStream();
+
+            checkAndCreateTempDir();
+
+            // 创建临时文件
+            File tempFile = File.createTempFile("temp-", suffix, new File(tempDir));
+
+            // 将输入流写入文件
+            try (java.io.FileOutputStream outputStream = new java.io.FileOutputStream(tempFile)) {
+                byte[] buffer = new byte[4096];
+                int bytesRead;
+                while ((bytesRead = inputStream.read(buffer)) != -1) {
+                    outputStream.write(buffer, 0, bytesRead);
+                }
+            }
+
+            // 关闭流
+            inputStream.close();
+            connection.disconnect();
+
+            // 返回文件
+            return tempFile;
+        } catch (Exception e) {
+            throw new RuntimeException("文件下载失败: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public byte[] downloadToByteArray(String imageUrl) {
+        try {
+            // 创建 URL 对象
+            java.net.URL url = new java.net.URL(imageUrl);
+
+            // 打开连接
+            java.net.HttpURLConnection connection = (java.net.HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+
+            // 获取输入流
+            try (java.io.InputStream inputStream = connection.getInputStream();
+                 ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream()) {
+
+                // 将输入流写入到 ByteArrayOutputStream
+                byte[] buffer = new byte[4096];
+                int bytesRead;
+                while ((bytesRead = inputStream.read(buffer)) != -1) {
+                    byteArrayOutputStream.write(buffer, 0, bytesRead);
+                }
+
+                // 返回字节数组
+                return byteArrayOutputStream.toByteArray();
+            } finally {
+                // 关闭连接
+                connection.disconnect();
+            }
+        } catch (Exception e) {
+            throw new RuntimeException("图片下载失败：" + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public MinioStorage uploadFile(String key, File file, String accessType, String cameraId, String objectName) {
         try {
             String suffix = StringUtils.substring(file.getName(), file.getName().lastIndexOf("."), file.getName().length());

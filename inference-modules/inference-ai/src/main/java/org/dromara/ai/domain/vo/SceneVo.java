@@ -10,6 +10,7 @@ import org.dromara.ai.enumeration.SceneType;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.Date;
+import java.util.List;
 
 /**
  * 场景视图对象
@@ -83,4 +84,9 @@ public class SceneVo implements Serializable {
      * 更新时间
      */
     private Date updateTime;
+
+    /**
+     * 能力ID列表
+     */
+    private List<Long> abilityIds;
 }

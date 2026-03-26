@@ -54,10 +54,23 @@ public class ModelVersionVo implements Serializable {
 //    private ModelVersionCondition condition;
 
     /**
+     * 设备
+     */
+    private String device;
+
+    /**
      * 模型置信度
      */
     private Float conf;
+    /**
+     * 模型完整配置参数
+     */
+    private String modelConfig;
 
+    /**
+     * 流式处理专用配置
+     */
+    private String streamConfig;
     /**
      * 模型版本描述
      */

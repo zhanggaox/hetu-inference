@@ -27,6 +27,19 @@ public interface IMinioService {
     File downloadToTempFile(String imageUrl);
 
     /**
+     * 下载文件到本地临时文件
+     * @param fileUrl 文件URL
+     * @param suffix 文件后缀名
+     * @return
+     */
+    File downloadToTempFile(String fileUrl, String suffix);
+
+    /**
+     * 下载图片到字节数组
+     */
+    byte[] downloadToByteArray(String imageUrl);
+
+    /**
      * 上传本地文件到MinIO
      */
     MinioStorage uploadFile(String configKey, File file, String accessType, String cameraId, String objectName);

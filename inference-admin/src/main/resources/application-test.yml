@@ -35,6 +35,11 @@ snail-job:
 
 --- # 数据源配置
 spring:
+  servlet:
+    multipart:
+      # 单个文件大小
+      max-file-size: 512MB
+      max-request-size: 1024MB
   datasource:
     type: com.zaxxer.hikari.HikariDataSource
     # 动态数据源文档 https://www.kancloud.cn/tracy5546/dynamic-datasource/content
@@ -278,16 +283,8 @@ justauth:
       client-id: 10**********6
       client-secret: 1f7d08**********5b7**********29e
       redirect-uri: ${justauth.address}/social-callback?source=gitea
-ffmpeg:
-  take-every-n: 5
-  fps: 30
 oss:
   temp-dir: /home/hetu/inference/service/hetu-inference/image-temp-dir
-  stream-dir: /home/hetu/inference/service/hetu-inference/stream-temp-dir
-grpc:
-  algorithm:
-    host: 192.168.1.253
-    port: 50051
 m7s:
   ip: 192.168.1.223
   http-port: 18080
@@ -306,10 +303,81 @@ algorithm:
   batch-analysts: 5
   analysis-batch-size: 10
   plugin-dir: /home/hetu/inference/service/hetu-inference/plugins
-  model-config-path: /home/hetu/inference/service/ai-service/configs/models.yml
-  model-exec-command: /usr/bin/docker,restart,ai-service
+  video:
+    backend: auto     # auto | ffmpeg | gstreamer | ascend
+  runtime:
+    infer:
+      pool-mode: shared
+      parallelism: 6
+      queue-capacity: 256              # 从 1024 降到 128~512
+      shared:
+        max-inflight-per-task: 3
+    decode:
+      fps: 30
+      drain:
+        enabled: true
+      hwaccel:
+        enabled: true
+        mode: cuda          # auto|cuda|vaapi|qsv|none
+        device-id: 0
+        decoder: ""         # 可选：h264_cuvid / hevc_cuvid
+      ffmpeg:
+        rw-timeout-ms: 1500
+        reconnect:
+          enabled: true
+        analyzeduration-us: 0
+        probesize: 32
+      grab:
+        restart-on-slow-ms: 800
+    sample:
+      interval-frames: 6
+    push:
+      fps: 30
+      scale:
+        enabled: true
+        width: 640
+      encoder: auto                    # auto / h264_nvenc / libx264
+      timestamp:
+        wallclock:
+          enabled: true
+      buffer:
+        capacity: 60                   # 30~120
+      stats:
+        log:
+          enabled: false     # 推流线程周期性日志容易造成 I/O 卡顿
+          interval-ms: 30000
+    overlay:
+      tracker:
+        enabled: false
+        type: bytetrack
+        iou-threshold: 0.30
+        max-lost-frames: 60
+        high-conf: 0.50
+        low-conf: 0.10
+      style:
+        box-thickness: 2     # 框线宽度
+        font-scale: 0.75     # 字体大小（0.6~1.2）
+        font-thickness: 2    # 字体加粗程度（1~3）
+        label-padding: 3     # 文字背景块的留白（2~6）
+    notify:
+      redis:
+        enabled: true
+        image-queue-key: "ai:image:notification:queue"
+        video-queue-key: "ai:video:notification:queue"
+  onnx:
+    ep-preference:
+      - ASCEND
+      - CUDA
+      - CPU
+    cuda-device-id: 0
+    ascend-device-id: 0
+    inference-warn-threshold-ms: 100
+    instances-per-device: 3  # 每个设备实例数
 public-network:
   minio: 192.168.1.223:9000
   m7s:
     ip: 192.168.1.223
     port: 18080
+#船只拥堵的距离阈值
+plugin:
+  crowded-ships-distance: 2000

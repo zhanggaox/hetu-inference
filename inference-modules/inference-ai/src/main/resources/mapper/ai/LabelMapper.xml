@@ -4,4 +4,30 @@
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.dromara.ai.mapper.LabelMapper">
 
+    <select id="selectModelNameByLabelIds" resultType="java.lang.String">
+        select am.code
+        from ai_label al
+        inner join ai_model am on al.model_id = am.model_id
+        <where>
+            <if test="labelIds != null and labelIds.size > 0">
+                and al.label_id in
+                <foreach collection="labelIds" item="item" open="(" separator="," close=")">
+                    #{item}
+                </foreach>
+            </if>
+        </where>
+    </select>
+
+    <select id="selectLabelIdsBySceneId" resultType="java.lang.Long">
+        SELECT DISTINCT
+            l.label_id
+        FROM ai_scene s
+                 LEFT JOIN ai_scene_ability sa ON s.scene_id = sa.scene_id
+                 LEFT JOIN ai_ability ab ON sa.ability_id = ab.ability_id
+                 LEFT JOIN ai_ability_server aas ON ab.ability_id = aas.ability_id
+                 LEFT JOIN ai_server sv ON aas.server_id = sv.server_id
+                 LEFT JOIN ai_server_label `ssl` ON sv.server_id = `ssl`.server_id
+                 LEFT JOIN ai_label l ON `ssl`.label_id = l.label_id
+        WHERE s.scene_id = #{sceneId}
+    </select>
 </mapper>

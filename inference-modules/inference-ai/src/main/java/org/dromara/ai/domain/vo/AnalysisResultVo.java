@@ -12,7 +12,7 @@ import java.util.List;
  */
 @Data
 public class AnalysisResultVo {
-    private String traceId;
+    private String taskId;
     private String frameId;
     private String cameraId;
     private List<BBox> boxes;
@@ -53,6 +53,12 @@ public class AnalysisResultVo {
         private String className;
         private String rgb;
         private Long sceneId;
+
+        // 与BBox保持一致的扩展信息（便于按server渲染、后续能力匹配）
+        private Long labelId;
+        private Long serverId;
+        private String serverName;
+        private Long modelVersionId;
     }
 
     @Data
@@ -100,5 +106,12 @@ public class AnalysisResultVo {
         private Double ratio;
         private Long sceneId;
         private String sceneName;
+
+        // 与BBox保持一致的扩展信息（便于按server渲染/聚合）
+        private Long labelId;
+        private Long serverId;
+        private String serverName;
+        private String rgb;
+        private Long modelVersionId;
     }
 }

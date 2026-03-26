@@ -11,8 +11,8 @@ spring.boot.admin.client:
     metadata:
       username: ${spring.boot.admin.client.username}
       userpassword: ${spring.boot.admin.client.password}
-  username: @monitor.username@
-  password: @monitor.password@
+  username: muniu
+  password: muniu@2022
 
 --- # snail-job 配置
 snail-job:
@@ -35,6 +35,11 @@ snail-job:
 
 --- # 数据源配置
 spring:
+  servlet:
+    multipart:
+      # 单个文件大小
+      max-file-size: 512MB
+      max-request-size: 1024MB
   datasource:
     type: com.zaxxer.hikari.HikariDataSource
     # 动态数据源文档 https://www.kancloud.cn/tracy5546/dynamic-datasource/content
@@ -52,7 +57,7 @@ spring:
           driverClassName: com.mysql.cj.jdbc.Driver
           # jdbc 所有参数配置参考 https://lionli.blog.csdn.net/article/details/122018562
           # rewriteBatchedStatements=true 批处理优化 大幅提升批量插入更新删除性能(对数据库有性能损耗 使用批量操作应考虑性能问题)
-          url: jdbc:mysql://192.168.1.223:3306/hetu_inference?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&useSSL=true&serverTimezone=GMT%2B8&autoReconnect=true&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true
+          url: jdbc:mysql://192.168.1.253:3306/hetu_inference_onnx?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&useSSL=true&serverTimezone=GMT%2B8&autoReconnect=true&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true
           username: root
           password: muniu@2022
 #        # 从库数据源
@@ -83,9 +88,9 @@ spring:
 #          password: root
       hikari:
         # 最大连接池数量
-        maxPoolSize: 20
+        maxPoolSize: 15
         # 最小空闲线程数量
-        minIdle: 10
+        minIdle: 5
         # 配置获取连接等待超时的时间
         connectionTimeout: 30000
         # 校验超时时间
@@ -107,7 +112,7 @@ spring:
 spring.data:
   redis:
     # 地址
-    host: 192.168.1.223
+    host: 192.168.1.253
     # 端口，默认为6379
     port: 6379
     # 数据库索引
@@ -124,23 +129,23 @@ redisson:
   # redis key前缀
   keyPrefix:
   # 线程池数量
-  threads: 16
+  threads: 8
   # Netty线程池数量
-  nettyThreads: 32
+  nettyThreads: 16
   # 单节点配置
   singleServerConfig:
     # 客户端名称 不能用中文
     clientName: hetu-inference
     # 最小空闲连接数
-    connectionMinimumIdleSize: 32
+    connectionMinimumIdleSize: 16
     # 连接池大小
-    connectionPoolSize: 64
+    connectionPoolSize: 32
     # 连接空闲超时，单位：毫秒
     idleConnectionTimeout: 10000
     # 命令等待超时，单位：毫秒
     timeout: 3000
     # 发布和订阅连接池大小
-    subscriptionConnectionPoolSize: 50
+    subscriptionConnectionPoolSize: 25
 
 --- # mail 邮件发送
 mail:
@@ -278,16 +283,9 @@ justauth:
       client-id: 10**********6
       client-secret: 1f7d08**********5b7**********29e
       redirect-uri: ${justauth.address}/social-callback?source=gitea
-ffmpeg:
-  take-every-n: 5
-  fps: 30
 oss:
   temp-dir: /home/hetu/inference/service/hetu-inference/image-temp-dir
   stream-dir: /home/hetu/inference/service/hetu-inference/stream-temp-dir
-grpc:
-  algorithm:
-    host: 192.168.1.223
-    port: 50051
 m7s:
   ip: 36.138.207.41
   http-port: 18080
@@ -298,21 +296,166 @@ m7s:
   secret-key: 123456
   timeout: 5000
 engine:
-  id: 1980947348042899457
+  id: 1980947348042899458
   name: 木牛河图智慧引擎
 algorithm:
-  pipeline:
-    version: v4      # 启用V3版本
-  target-fps: 15     # 目标抽帧率15fps
   auto-enable: false
-  live-enable: false
+  live-enable: true
   batch-analysts: 5
   analysis-batch-size: 10
-  plugin-dir: /home/hetu/inference/service/hetu-inference/plugins
-  model-config-path: /home/hetu/inference/service/ai-service/configs/models.yml
-  model-exec-command: /usr/bin/docker,restart,ai-service
+  plugin-dir: /home/hetu/inference/service/hetu-inference/resource/plugins
+  model-dir: /home/hetu/inference/service/hetu-inference/resource/models
+  max-concurrent-tasks: 8
+  available-gpus: 1
+  redis-processed-ttl: 180
+  max-memory-per-task: 500
+  runtime:
+    ring:
+      capacity: 120       # 环形缓冲池大小
+    infer:
+      pool-mode: shared
+      parallelism: 6
+      queue-capacity: 256              # 从 1024 降到 128~512
+      shared:
+        max-inflight-per-task: 3
+    decode:
+      fps: 30
+      drain:
+        enabled: true
+      grabber:
+        close-async: true          # 关键：防止 stop/release 卡死解码线程
+      hwaccel:
+        enabled: true
+        mode: cuda          # auto|cuda|vaapi|qsv|none
+        device-id: 1
+        decoder: ""         # 可选：h264_cuvid / hevc_cuvid
+      ffmpeg:
+        rw-timeout-ms: 3000
+        reconnect:
+          enabled: true
+        analyzeduration-us: 0
+        probesize: 32
+      grab:
+        restart-on-slow-ms: 800
+      reconnect:
+        base-backoff-ms: 500
+        max-backoff-ms: 5000
+    sample:
+      interval-frames: 10
+    push:
+      fps: 30
+      scale:
+        enabled: true
+        width: 640
+      encoder: auto            # auto / h264_nvenc(x68) / libx264 / h264_v4l2m2m(arm Jetson)
+      timestamp:
+        wallclock:
+          enabled: true
+      buffer:
+        capacity: 60                   # 30~120
+      stats:
+        log:
+          enabled: false     # 推流线程周期性日志容易造成 I/O 卡顿
+          interval-ms: 30000
+    overlay: # 叠框，框保持
+      strict-frame-binding: true
+      exact:
+        search-frames: 21
+      temporal-fallback:
+        enabled: false
+      tracker:
+        enabled: true
+        type: bytetrack
+        iou-threshold: 0.30
+        max-lost-frames: 15       # 降低：丢失目标后仅保留10帧预测（≈0.3秒@30fps），避免旧框残留
+        high-conf: 0.50
+        low-conf: 0.10
+        alpha: 0.75          # 位置平滑基线（自适应下限），越大越信任检测值
+        beta: 0.25            # 速度平滑基线（自适应下限），越大速度跟随越快
+      style:
+        box-thickness: 2     # 框线宽度
+        font-scale: 0.75     # 字体大小（0.6~1.2）
+        font-thickness: 2    # 字体加粗程度（1~3）
+        label-padding: 3     # 文字背景块的留白（2~6）
+    notify:
+      redis:
+        enabled: true # 告警消息通知，默认启用
+        image-queue-key: "ai:image:notification:queue"
+        video-queue-key: "ai:video:notification:queue"
+        # 如第二帧出现新目标B就立刻告警，建议设 0（否则会被限频挡住）
+        min-interval-ms: 0
+      dedup:
+        track:
+          enabled: true
+          expire-ms: 1800000          # 已告警记忆时长（ms）
+          pending-expire-ms: 5000     # 并发保护窗口（ms）
+          max-entries: 5000           # 每任务最大记录数
+          # 告警去重专用 tracker 参数（与 overlay.tracker 解耦）
+          tracker:
+            type: bytetrack           # bytetrack | sort
+            iou-threshold: 0.30
+            max-lost-frames: 60
+            high-conf: 0.50
+            low-conf: 0.10
+    idle-stop:
+      enabled: true
+      timeout-ms: 300000            # URL有效但5分钟无有效帧 -> 停止
+      check-interval-ms: 30000
+      open-fail:
+        enabled: true
+        max-failures: 5             # URL失效/重连失败连续5次 -> 停止
+        check-interval-ms: 2000
+    plugin:
+      matpool:
+        size: 16 # MatPool 大小 默认为8
+  onnx:
+    enabled: true  # 默认启用,不启用则采用Grpc远程调用python推理接口,grpc参数为grpc.algorithm相关参数
+    ep-preference:
+      - ASCEND
+      - CUDA
+      - CPU
+    cuda-device-id: 1
+    ascend-device-id: 0
+    inference-warn-threshold-ms: 100
+    instances-per-device: 1  # 每个设备实例数
+    enable-multi-card: false  # 启用多卡（默认单卡）
+    session:
+      memory-pattern: false  # 启用内存模式
+  video:
+    backend: auto     # auto | javacv | ascend-cli
+  ffmpeg-ascend:
+    # Ascend 910B 使用 FFmpeg-Ascend 命令行后端（stdout/stdin 管道）
+    # 若 ffmpeg-ascend 已加入 PATH，可保持为 ffmpeg
+    bin: /opt/ffmpeg-ascend/bin/ffmpeg
+    # 启动 ffmpeg 前是否 source CANN 环境（/usr/local/Ascend/ascend-toolkit/set_env.sh）
+    use-set-env: true
+    # 额外追加到 LD_LIBRARY_PATH 的目录（常用于 ffmpeg-ascend 的 ascend/lib）
+    ld-library-path: /opt/ffmpeg-ascend/ascend/lib
+    # 设备与通道（默认 0）
+    device-id: 0
+    channel-id: 0
+    # 编解码器名称（按你的 ffmpeg-ascend 编译产物为准）
+    decoder: h264_ascend
+    encoder: h264_ascend
+    # ffmpeg 日志级别：quiet|panic|fatal|error|warning|info|verbose|debug
+    loglevel: warning
+grpc:
+  algorithm:
+    host: 192.168.1.223
+    port: 50051
+  vision-agent:
+    host: 192.168.1.253
+    port: 50052
 public-network:
   minio: 218.94.109.62:18881
   m7s:
     ip: 36.138.207.41
     port: 18080
+
+plugin:
+  #船只拥堵的距离阈值
+  crowded-ships-distance: 2000
+  # 东山蓝藻检测
+  cyanobacteria:
+    # 掩膜比例阈值
+    mask-ratio-threshold: 0.15

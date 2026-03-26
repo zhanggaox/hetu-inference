@@ -7,11 +7,13 @@ import org.dromara.ai.service.IModelVersionService;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.validate.AddGroup;
 import org.dromara.common.core.validate.EditGroup;
+import org.dromara.common.json.utils.JsonUtils;
 import org.dromara.common.mybatis.core.page.PageQuery;
 import org.dromara.common.mybatis.core.page.TableDataInfo;
 import org.dromara.common.web.core.BaseController;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -33,7 +35,7 @@ public class ModelVersionController extends BaseController {
      */
     @GetMapping("/list")
     public TableDataInfo<ModelVersionVo> list(ModelVersionBo bo, PageQuery pageQuery) {
-        return modelVersionService.queryPageList(bo,pageQuery);
+        return modelVersionService.queryPageList(bo, pageQuery);
     }
 
     /**
@@ -47,17 +49,23 @@ public class ModelVersionController extends BaseController {
     /**
      * 新增模型版本
      */
-    @PostMapping
-    public R<ModelVersionVo> add(@Validated(AddGroup.class) @RequestBody ModelVersionBo bo) {
-        return R.ok(modelVersionService.insertModelVersion(bo));
+    @PostMapping(value = "/add", consumes = "multipart/form-data")
+    public R<ModelVersionVo> add(
+        @RequestParam("bo") String boJson,
+        @RequestParam(value = "file") MultipartFile file) {
+        ModelVersionBo bo = JsonUtils.parseObject(boJson, ModelVersionBo.class);
+        return R.ok(modelVersionService.insertModelVersion(bo, file));
     }
 
     /**
      * 修改模型版本
      */
-    @PutMapping
-    public R<ModelVersionVo> edit(@Validated(EditGroup.class) @RequestBody ModelVersionBo bo) {
-        return R.ok(modelVersionService.updateModelVersion(bo));
+    @PutMapping(value = "/edit", consumes = "multipart/form-data")
+    public R<ModelVersionVo> edit(
+        @RequestParam("bo") String boJson,
+        @RequestParam(value = "file", required = false) MultipartFile file) {
+        ModelVersionBo bo = JsonUtils.parseObject(boJson, ModelVersionBo.class);
+        return R.ok(modelVersionService.updateModelVersion(bo, file));
     }
 
     /**
@@ -74,8 +82,8 @@ public class ModelVersionController extends BaseController {
      */
     @PostMapping("/deploy/{mvId}")
     public R<Void> deploy(@PathVariable Long mvId) {
-         modelVersionService.deployModelVersion(mvId);
-         return R.ok();
+        modelVersionService.deployModelVersion(mvId);
+        return R.ok();
     }
 
     /**

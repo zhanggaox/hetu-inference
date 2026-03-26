@@ -36,7 +36,7 @@ public interface ICameraService {
     /**
      * 获取所有启用的摄像头ID
      */
-    Set<String> getCameraIdsByStatusAndType(CameraStatus status, AccessType accessType);
+    Set<String> getCameraIdsByStatusAndType(CameraStatus status, List<AccessType> accessTypeList);
 
     /**
      * 获取摄像头

@@ -100,7 +100,9 @@ public class AbilityController extends BaseController {
      * 能力下拉框
      */
     @GetMapping("/selectAbility")
-    public R<List<AbilityVo>> selectAbility() {
-        return R.ok(abilityService.queryList(new AbilityBo()));
+    public R<List<AbilityVo>> selectAbility(@RequestParam(value = "name",required = false) String name) {
+        AbilityBo abilityBo = new AbilityBo();
+        abilityBo.setName(name);
+        return R.ok(abilityService.queryList(abilityBo));
     }
 }

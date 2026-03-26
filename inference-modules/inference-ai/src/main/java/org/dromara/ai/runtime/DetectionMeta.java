@@ -3,116 +3,162 @@ package org.dromara.ai.runtime;
 import lombok.Data;
 import org.dromara.ai.domain.vo.AnalysisResultVo;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 检测元数据 - 只传递bbox坐标，不传递图像
- * 用于推流端轻量级叠加，避免JPEG/Base64/Redis的性能开销
+ * 轻量级检测元数据
+ *
+ * 核心原则：
+ * 1. 只存bbox坐标、置信度、标签（不存图片）
+ * 2. 使用frameId作为唯一标识
+ * 3. 配合Caffeine缓存自动过期
  *
  * @author zhanggaoxue
  * @since 2025-12-30
  */
 @Data
 public class DetectionMeta {
+
     /**
-     * 唯一帧ID（基于PTS生成，强唯一）
+     * 帧ID（全局唯一）
      */
     private long frameId;
-    
-    /**
-     * 帧索引（辅助字段）
-     */
-    private int frameIndex;
-    
+
     /**
      * PTS时间戳（微秒）
      */
-    private long pts;
-    
-    /**
-     * 检测框列表
-     */
-    private List<BBox> boxes;
-    
-    /**
-     * 元数据创建时间（用于TTL判断）
-     */
-    private long createTime;
-    
-    /**
-     * 相机ID
-     */
-    private String cameraId;
-    
+    private long ptsUs;
+
     /**
      * 任务ID
      */
     private Long taskId;
-    
+
     /**
-     * 是否有效（用于框保持策略）
+     * 相机ID
      */
-    private boolean valid = true;
-    
-    public DetectionMeta(long frameId, int frameIndex, long pts, Long taskId, String cameraId) {
-        this.frameId = frameId;
-        this.frameIndex = frameIndex;
-        this.pts = pts;
-        this.taskId = taskId;
-        this.cameraId = cameraId;
-        this.createTime = System.currentTimeMillis();
-    }
-    
+    private String cameraId;
+
     /**
-     * 从AI结果转换
+     * 检测框列表
      */
-    public static DetectionMeta fromAnalysisResult(long frameId, int frameIndex, long pts, 
-                                                   Long taskId, String cameraId,
-                                                   AnalysisResultVo result) {
-        DetectionMeta meta = new DetectionMeta(frameId, frameIndex, pts, taskId, cameraId);
-        
-        if (result != null && result.getBoxes() != null && !result.getBoxes().isEmpty()) {
-            meta.setBoxes(result.getBoxes().stream()
-                .map(box -> new BBox(
-                    box.getX1(), box.getY1(), 
-                    box.getX2(), box.getY2(),
-                    box.getClassName(), box.getConfidence(), box.getRgb()
-                ))
-                .toList());
-        }
-        
-        return meta;
-    }
-    
+    private List<BBox> boxes;
+
     /**
-     * 检查是否过期（默认500ms TTL）
+     * 创建时间（用于框保持年龄判断）
      */
-    public boolean isExpired(long ttlMs) {
-        return System.currentTimeMillis() - createTime > ttlMs;
-    }
-    
+    private long createTimeMs;
+
     /**
-     * 轻量级边界框
+     * 缩放比例（原始分辨率 / 缩放后分辨率）
+     * 用于推流时框坐标还原
+     * 例：原始1280x960缩放到640x640，则 scaleRatio = 2.0
+     */
+    private double scaleRatio = 1.0;
+
+    /**
+     * 原始帧的宽度（未缩放）
+     */
+    private int originalWidth;
+
+    /**
+     * 原始帧的高度（未缩放）
+     */
+    private int originalHeight;
+
+    /**
+     * 检测框
      */
     @Data
     public static class BBox {
+        /**
+         * 跟踪ID（用于跨帧同一目标识别）。
+         *
+         * 说明：
+         * - 该字段由 runtime/tracking 下的 Tracker 在 onDetections/update 过程中赋值。
+         * - 推理原始输出通常不包含 trackId。
+         */
+        private Integer trackId;
         private float x1;
         private float y1;
         private float x2;
         private float y2;
-        private String label;
         private float confidence;
-        private String rgb;
-        
-        public BBox(float x1, float y1, float x2, float y2, 
-                   String label, float confidence, String rgb) {
+        private String label;
+        private String rgb;  // 颜色 "0,255,0"
+
+        public BBox(float x1, float y1, float x2, float y2,
+                    float confidence, String label, String rgb) {
+            this.trackId = null;
             this.x1 = x1;
             this.y1 = y1;
             this.x2 = x2;
             this.y2 = y2;
-            this.label = label;
             this.confidence = confidence;
+            this.label = label;
             this.rgb = rgb;
         }
+    }
+
+    /**
+     * 从AI分析结果转换（新版本：支持缩放比例）
+     */
+    public static DetectionMeta fromAnalysisResult(long frameId, long ptsUs,
+                                                   Long taskId, String cameraId,
+                                                   AnalysisResultVo result,
+                                                   double scaleRatio,
+                                                   int originalWidth,
+                                                   int originalHeight) {
+        DetectionMeta meta = new DetectionMeta();
+        meta.setFrameId(frameId);
+        meta.setPtsUs(ptsUs);
+        meta.setTaskId(taskId);
+        meta.setCameraId(cameraId);
+        meta.setCreateTimeMs(System.currentTimeMillis());
+        meta.setScaleRatio(scaleRatio);  // 记录缩放比例
+        meta.setOriginalWidth(originalWidth);
+        meta.setOriginalHeight(originalHeight);
+
+        // 转换检测框
+        List<BBox> boxes = new ArrayList<>();
+        if (result.getBoxes() != null) {
+            for (AnalysisResultVo.BBox box : result.getBoxes()) {
+                boxes.add(new BBox(
+                    box.getX1(),
+                    box.getY1(),
+                    box.getX2(),
+                    box.getY2(),
+                    box.getConfidence(),
+                    box.getClassName(),
+                    box.getRgb()  // 使用server配置的rgb
+                ));
+            }
+        }
+        meta.setBoxes(boxes);
+
+        return meta;
+    }
+
+    /**
+     * 旧的方法（兼容性）
+     */
+    public static DetectionMeta fromAnalysisResult(long frameId, long ptsUs,
+                                                   Long taskId, String cameraId,
+                                                   AnalysisResultVo result) {
+        return fromAnalysisResult(frameId, ptsUs, taskId, cameraId, result, 1.0, 0, 0);
+    }
+
+    /**
+     * 获取年龄（毫秒）
+     */
+    public long getAgeMs() {
+        return System.currentTimeMillis() - createTimeMs;
+    }
+
+    @Override
+    public String toString() {
+        return String.format("DetectionMeta{id=%d, pts=%d, boxes=%d, age=%dms}",
+            frameId, ptsUs, boxes != null ? boxes.size() : 0, getAgeMs());
     }
 }

@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.dromara.ai.domain.bo.SceneAbilityBo;
 import org.dromara.ai.domain.bo.SceneBo;
 import org.dromara.ai.domain.vo.SceneVo;
+import org.dromara.ai.enumeration.SceneStatus;
 import org.dromara.ai.service.ISceneService;
 import org.dromara.common.core.domain.R;
 import org.dromara.common.core.validate.AddGroup;
@@ -76,10 +77,7 @@ public class SceneController extends BaseController {
      */
     @PostMapping("/enable/{sceneId}")
     public R<Void> enable(@PathVariable Long sceneId) {
-        sceneService.update(new SceneBo() {{
-            setSceneId(sceneId);
-            setStatus(org.dromara.ai.enumeration.SceneStatus.ENABLE); // 启用状态
-        }});
+        sceneService.updateStatus(sceneId, SceneStatus.ENABLE);
 
         return R.ok();
     }
@@ -89,10 +87,7 @@ public class SceneController extends BaseController {
      */
     @PostMapping("/disable/{sceneId}")
     public R<Void> disable(@PathVariable Long sceneId) {
-        sceneService.update(new SceneBo() {{
-            setSceneId(sceneId);
-            setStatus(org.dromara.ai.enumeration.SceneStatus.DISABLE); // 禁用状态
-        }});
+        sceneService.updateStatus(sceneId, SceneStatus.DISABLE);
 
         return R.ok();
     }

@@ -4,7 +4,6 @@ import io.github.linpeilie.annotations.AutoMapper;
 import lombok.Data;
 import org.dromara.ai.domain.Camera;
 import org.dromara.ai.domain.VideoProcessingTask;
-import org.dromara.ai.enumeration.VideoTaskStatus;
 
 import java.io.Serial;
 import java.io.Serializable;
@@ -37,6 +36,11 @@ public class VideoProcessingTaskVo implements Serializable {
      * 错误信息
      */
     private String errorMessage;
+
+    /**
+     * 批处理任务ID
+     */
+    private Long batchTaskItemId;
 
     /**
      * 创建时间

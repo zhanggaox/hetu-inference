@@ -1,6 +1,8 @@
 package org.dromara.ai.domain.vo;
 
 import io.github.linpeilie.annotations.AutoMapper;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import org.dromara.ai.domain.Model;
 import org.dromara.ai.enumeration.ModelStatus;
@@ -79,6 +81,37 @@ public class ModelVo implements Serializable {
      * 更新时间
      */
     private Date updateTime;
+
+    /**
+     * 模型标签列表
+     */
+    private List<PushModelLabel> labels;
+
+    @Data
+    public static class PushModelLabel {
+        /**
+         * 类别id
+         */
+        @NotNull
+        private Integer classId;
+
+        /**
+         * 类别名称
+         */
+        @NotBlank
+        private String className;
+
+        /**
+         * 标签置信度阈值
+         */
+        private Float conf;
+
+        /**
+         * 标签描述
+         */
+        private String description;
+    }
+
 
     public List<Long> getEnableMvIdList() {
         return StrToListUtils.parseStrToLongList(enableMvIds);

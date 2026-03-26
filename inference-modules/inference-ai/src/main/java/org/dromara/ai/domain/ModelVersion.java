@@ -65,10 +65,10 @@ public class ModelVersion implements Serializable {
      */
     private String streamConfig;
 
-//    /**
-//     * 设备
-//     */
-//    private String device;
+    /**
+     * 设备
+     */
+    private String device;
 
     /**
      * 模型版本描述

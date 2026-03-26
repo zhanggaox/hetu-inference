@@ -2,14 +2,11 @@ package org.dromara.ai.job;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.dromara.ai.domain.VideoProcessingTask;
 import org.dromara.ai.domain.vo.CameraVo;
 import org.dromara.ai.enumeration.AccessType;
 import org.dromara.ai.enumeration.CameraStatus;
 import org.dromara.ai.enumeration.VideoConfigMode;
-import org.dromara.ai.event.CameraStreamEvent;
 import org.dromara.ai.event.CameraStreamJobEvent;
-import org.dromara.ai.event.VideoTaskParallelStreamEvent;
 import org.dromara.ai.service.ICameraService;
 import org.dromara.ai.service.IMinioService;
 import org.dromara.ai.service.IVideoProcessingTaskService;
@@ -21,11 +18,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 视频任务作业调度
@@ -34,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * @since 2025-08-29  11:12:19
  */
 @Slf4j
-//@Component
+@Component
 @RequiredArgsConstructor
 public class VideoTaskExecutor {
     private final ICameraService cameraService;
@@ -55,10 +53,10 @@ public class VideoTaskExecutor {
     public void scheduleVideoTasks() {
         try {
             // 获取所有待分析的视频流摄像头
-            Set<String> waitCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.WAIT, AccessType.VIDEO_STREAM);
+            Set<String> waitCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.WAIT, List.of(AccessType.VIDEO_STREAM));
 
             // 获取所有运行中的视频流摄像头
-            Set<String> runningCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.RUNNING, AccessType.VIDEO_STREAM);
+            Set<String> runningCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.RUNNING, List.of(AccessType.VIDEO_STREAM));
 
             // 处理待分析的摄像头
             for (String cameraId : waitCameraIds) {
@@ -98,7 +96,7 @@ public class VideoTaskExecutor {
 
             // 检查摄像头是否在分析时间段内
             if (!CameraUtils.isInAnalysisTime(camera)) {
-                log.info("摄像头不在分析时间段内: cameraId={}", cameraId);
+                log.debug("摄像头不在分析时间段内: cameraId={}", cameraId);
                 return;
             }
 
@@ -108,7 +106,7 @@ public class VideoTaskExecutor {
                 SpringUtils.context().publishEvent(new CameraStreamJobEvent(camera.getCameraId()));
             }
 
-            log.info("已启动摄像头任务: cameraId={}, configMode={}", cameraId, camera.getConfigMode());
+            log.debug("已启动摄像头任务: cameraId={}, configMode={}", cameraId, camera.getConfigMode());
         } catch (Exception e) {
             log.error("处理视频任务异常: cameraId={}", cameraId, e);
         } finally {
@@ -138,7 +136,7 @@ public class VideoTaskExecutor {
 
             // 检查摄像头是否仍在分析时间段内
             if (!CameraUtils.isInAnalysisTime(camera)) {
-                log.info("摄像头已不在分析时间段内，将停止任务: cameraId={}", cameraId);
+                log.debug("摄像头已不在分析时间段内，将停止任务: cameraId={}", cameraId);
                 // 更新摄像头状态为待分析
                 cameraService.updateCameraStatus(cameraId, CameraStatus.WAIT);
                 // 停止任务
@@ -159,7 +157,7 @@ public class VideoTaskExecutor {
     public void retryErrorCameras() {
         try {
             // 获取所有处于错误状态的视频流摄像头
-            Set<String> errorCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.ERROR, AccessType.VIDEO_STREAM);
+            Set<String> errorCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.ERROR, List.of(AccessType.VIDEO_STREAM));
 
             for (String cameraId : errorCameraIds) {
                 retryCameraTask(cameraId);
@@ -238,6 +236,9 @@ public class VideoTaskExecutor {
     public void cleanupExpiredImages() {
         try {
             cameraService.getCameraListByType(AccessType.VIDEO_STREAM).forEach(camera -> {
+                if (Objects.isNull(camera.getImageRetentionDays())) {
+                    return;
+                }
                 log.info("清理过期图片: cameraId={}", camera.getCameraId());
                 OSS_CONFIG_KEY.forEach(configKey -> {
                     minioService.cleanupExpiredImages(configKey, camera.getCameraId(), camera.getImageRetentionDays());

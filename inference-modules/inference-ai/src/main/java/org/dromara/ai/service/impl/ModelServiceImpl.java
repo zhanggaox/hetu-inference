@@ -1,5 +1,6 @@
 package org.dromara.ai.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.lang.Assert;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -9,6 +10,7 @@ import org.dromara.ai.domain.Model;
 import org.dromara.ai.domain.Server;
 import org.dromara.ai.domain.ServerLabel;
 import org.dromara.ai.domain.bo.ModelBo;
+import org.dromara.ai.domain.vo.LabelVo;
 import org.dromara.ai.domain.vo.ModelVo;
 import org.dromara.ai.enumeration.ModelStatus;
 import org.dromara.ai.enumeration.ServerStatus;
@@ -68,7 +70,11 @@ public class ModelServiceImpl implements IModelService {
      */
     @Override
     public ModelVo selectModelById(Long modelId) {
-        return modelMapper.selectVoById(modelId);
+        List<LabelVo> labelVos = labelMapper.selectVoList(new LambdaQueryWrapper<Label>().eq(Label::getModelId, modelId));
+        List<ModelVo.PushModelLabel> pushModelLabels = BeanUtil.copyToList(labelVos, ModelVo.PushModelLabel.class);
+        ModelVo modelVo = modelMapper.selectVoById(modelId);
+        modelVo.setLabels(pushModelLabels);
+        return modelVo;
     }
 
     /**
@@ -189,14 +195,16 @@ public class ModelServiceImpl implements IModelService {
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteModelByIds(Long[] modelIds) {
         //删除模型
-         modelMapper.deleteBatchIds(List.of(modelIds));
-         //查询要删除的标签
+        modelMapper.deleteBatchIds(List.of(modelIds));
+        //查询要删除的标签
         List<Label> labelList = labelMapper.selectList(new LambdaQueryWrapper<Label>().in(Label::getModelId, List.of(modelIds)));
         List<Long> labelIds = labelList.stream().map(Label::getLabelId).toList();
-        //删除标签
-        labelMapper.deleteByIds(labelIds);
-        //删除标签和服务的关系
-        serverLabelMapper.delete(new LambdaQueryWrapper<ServerLabel>().in(ServerLabel::getLabelId, labelIds));
+        if (!labelIds.isEmpty()) {
+            //删除标签
+            labelMapper.deleteByIds(labelIds);
+            //删除标签和服务的关系
+            serverLabelMapper.delete(new LambdaQueryWrapper<ServerLabel>().in(ServerLabel::getLabelId, labelIds));
+        }
         return true;
     }
 

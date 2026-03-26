@@ -48,6 +48,11 @@ public class ResultCallBackVo {
     private String originalImageUrl;
 
     /**
+     * 原图名称
+     */
+    private String originalImageName;
+
+    /**
      * 原始对比图
      */
     private String comparisonImageUrl;
@@ -98,12 +103,10 @@ public class ResultCallBackVo {
     private MaskAreaInfo maskArea;
 
     // 经度
-    private double lon;
+    private Double lon;
 
     // 纬度
-    private double lat;
-
-//    private Integer infoId;
+    private Double lat;
 
     /**
      * 自定义属性
@@ -119,6 +122,11 @@ public class ResultCallBackVo {
      * 图片尺寸
      */
     private ImageSize imageSize;
+
+    /**
+     * 是否完成静态分析
+     */
+    private Boolean hetuStaticAnalysisFinish;
 
     @Data
     public static class ViolationData {
@@ -149,7 +157,6 @@ public class ResultCallBackVo {
     }
 
     @Data
-    @Builder
     public static class MaskAreaInfo {
         // 总体面积比例
         private Float overallRatio;
@@ -160,7 +167,6 @@ public class ResultCallBackVo {
     }
 
     @Data
-    @Builder
     public static class PerClassRatios {
         private Long sceneId;
         private String sceneName;
@@ -168,14 +174,12 @@ public class ResultCallBackVo {
     }
 
     @Data
-    @Builder
     public static class ImageSize {
         Integer width;
         Integer height;
     }
 
     @Data
-    @Builder
     public static class Polygon {
         private Long sceneId; // 场景ID
         private String sceneName; // 场景名称
@@ -183,7 +187,6 @@ public class ResultCallBackVo {
     }
 
     @Data
-    @Builder
     public static class Point {
         private Float x;
         private Float y;

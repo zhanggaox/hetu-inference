@@ -44,11 +44,11 @@ public class ModelVersionBo implements Serializable {
     @NotBlank(message = "版本号 version 不能为空", groups = {AddGroup.class, EditGroup.class})
     private String version;
 
-    /**
-     * 文件路径
-     */
-    @NotBlank(message = "文件路径 path 不能为空", groups = {AddGroup.class, EditGroup.class})
-    private String path;
+//    /**
+//     * 文件路径
+//     */
+//    @NotBlank(message = "文件路径 path 不能为空", groups = {AddGroup.class, EditGroup.class})
+//    private String path;
 
     /**
      * 状态（0未部署 1已部署）
@@ -75,18 +75,18 @@ public class ModelVersionBo implements Serializable {
     /**
      * 部署模型参数
      */
-    @NotNull(message = "部署参数 modelConfigParams 不能为空", groups = {AddGroup.class, EditGroup.class})
+//    @NotNull(message = "部署参数 modelConfigParams 不能为空", groups = {AddGroup.class, EditGroup.class})
     private Map<String, Object> modelConfigParams;
 
     /**
      * 部署模型流式参数
      */
-    @NotNull(message = "部署模型流式参数 streamConfigParams 不能为空", groups = {AddGroup.class, EditGroup.class})
+//    @NotNull(message = "部署模型流式参数 streamConfigParams 不能为空", groups = {AddGroup.class, EditGroup.class})
     private Map<String, Object> streamConfigParams;
 
-//    /**
-//     * 使用设备
-//     */
-//    @NotBlank(message = "使用设备 device 不能为空", groups = {AddGroup.class, EditGroup.class})
-//    private String device;
+    /**
+     * 使用设备
+     */
+    @NotBlank(message = "使用设备 device 不能为空", groups = {AddGroup.class, EditGroup.class})
+    private String device;
 }

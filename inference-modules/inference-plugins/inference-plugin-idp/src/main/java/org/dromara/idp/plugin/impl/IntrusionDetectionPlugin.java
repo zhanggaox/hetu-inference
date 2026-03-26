@@ -4,12 +4,10 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.ai.domain.vo.AnalysisResultVo;
 import org.dromara.ai.domain.vo.CameraVo;
-import org.dromara.ai.domain.vo.CyanobacteriaResultVO;
-import org.dromara.ai.domain.vo.ResultCallBackVo;
-import org.dromara.ai.domain.vo.SceneVo;
+import org.dromara.ai.domain.vo.ProcessingResult;
 import org.dromara.ai.plugin.AiPlugin;
 import org.dromara.ai.service.IAlgorithmService;
-import org.dromara.ai.service.ISceneService;
+import org.dromara.ai.service.ICameraService;
 import org.dromara.ai.service.impl.MergeDrawResultService;
 import org.dromara.idp.domain.vo.PluginIdpVo;
 import org.dromara.idp.service.IPluginIdpService;
@@ -17,6 +15,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import java.awt.*;
+import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,19 +24,20 @@ import java.util.List;
  */
 @Slf4j
 @Component
-public class IntrusionDetectionPlugin implements AiPlugin {
+public class IntrusionDetectionPlugin extends AiPlugin {
 
     private final IPluginIdpService pluginIdpService;
-    private final ISceneService sceneService;
-    private final MergeDrawResultService mergeDrawResultService;
     private final IAlgorithmService algorithmService;
+    private final MergeDrawResultService mergeDrawResultService;
+    private final ICameraService cameraService;
 
     @Lazy
-    public IntrusionDetectionPlugin(IPluginIdpService pluginIdpService, ISceneService sceneService, MergeDrawResultService mergeDrawResultService, IAlgorithmService algorithmService) {
+    public IntrusionDetectionPlugin(IPluginIdpService pluginIdpService, IAlgorithmService algorithmService, MergeDrawResultService mergeDrawResultService, ICameraService cameraService) {
+        super(algorithmService, mergeDrawResultService, cameraService);
         this.pluginIdpService = pluginIdpService;
-        this.sceneService = sceneService;
-        this.mergeDrawResultService = mergeDrawResultService;
         this.algorithmService = algorithmService;
+        this.mergeDrawResultService = mergeDrawResultService;
+        this.cameraService = cameraService;
     }
 
     @Override
@@ -52,64 +52,111 @@ public class IntrusionDetectionPlugin implements AiPlugin {
 
     @Override
     public String getVersion() {
-        return "1.0.0";
+        return "1.0.1";
     }
 
-    public AnalysisResultVo processImageForBytes(CameraVo camera, Long taskId, String frameIndex, byte[] jpegBytes, SceneVo scene) {
-        log.info("处理人员入侵检测任务: cameraId={}, traceId={}", camera.getCameraId(), taskId);
-        // 获取该摄像头配置的围栏信息
-        List<PluginIdpVo> fenceList = pluginIdpService.selectByCameraId(camera.getCameraId());
-        if (fenceList == null || fenceList.isEmpty()) {
-            log.warn("未配置围栏信息: cameraId={}", camera.getCameraId());
-            // 返回空结果
-            AnalysisResultVo emptyResult = new AnalysisResultVo();
-            emptyResult.setTraceId(String.valueOf(taskId));
-            emptyResult.setFrameId(frameIndex);
-            return emptyResult;
+    @Override
+    public ProcessingResult postProcessingHandle(String cameraId, Long taskId, AnalysisResultVo originalResult, ByteArrayInputStream bais, byte[] traceabilityImageBytes, Integer frameNumber) {
+        ProcessingResult processingResult = new ProcessingResult();
+
+        if (originalResult == null) {
+            return processingResult;
         }
 
-        AnalysisResultVo originalResult = algorithmService.doProcessImageForPlugin(camera, taskId, frameIndex, jpegBytes, scene.getSceneId());
+        log.info("处理人员入侵检测任务: cameraId={}, taskId={}", cameraId, taskId);
+
+        // 获取该摄像头配置的围栏信息 todo 如果没有配置围栏信息，则认为整个画布都为有效区域
+//        List<PluginIdpVo> fenceList = pluginIdpService.selectByCameraId(cameraId); todo 演示使用，临时注释
+        List<PluginIdpVo> fenceList = pluginIdpService.selectVoList();
 
         // 判断bbox是否在围栏内
         List<AnalysisResultVo.BBox> intrusionBoxes = new ArrayList<>();
+        boolean hasIntrusion = false;
 
         if (originalResult.getBoxes() != null && !originalResult.getBoxes().isEmpty()) {
+            int originalWidth = originalResult.getOriginalWidth();
+            int originalHeight = originalResult.getOriginalHeight();
+
+            // 围栏信息固定采样640*360，需要根据原始图分辨率等比缩放
             for (AnalysisResultVo.BBox box : originalResult.getBoxes()) {
-                // 检查每个bbox是否在任何一个围栏内
-                if (isIntrusion(box, fenceList)) {
+                // 将bbox坐标从原始分辨率缩放到640*360的参考系中进行比较
+                if (isIntrusionScaled(box, fenceList, originalWidth, originalHeight)) {
                     intrusionBoxes.add(box);
+                    hasIntrusion = true;
                 }
             }
         }
 
-        // 构建返回结果，只包含闯入围栏的bbox
-        AnalysisResultVo result = new AnalysisResultVo();
-        result.setTraceId(originalResult.getTraceId());
-        result.setFrameId(originalResult.getFrameId());
-        result.setCameraId(originalResult.getCameraId());
-        result.setBoxes(intrusionBoxes);
-        result.setPolys(new ArrayList<>()); // 空多边形
-        result.setImageSize(originalResult.getImageSize());
-        result.setTiming(originalResult.getTiming());
-
         log.info("人员入侵检测完成: 检测到{}个闯入围栏目标", intrusionBoxes.size());
 
-        return result;
+        // 只保留闯入围栏的bbox
+        originalResult.setBoxes(intrusionBoxes);
+        originalResult.setPolys(new ArrayList<>());
+
+        // 根据能力合并结果（Server -> Ability）
+        AnalysisResultVo analysisResult = mergeDrawResultService.mergeImageResultsByCapability(originalResult, cameraId);
+        CameraVo camera = cameraService.getCameraById(cameraId);
+        if (analysisResult != null && !analysisResult.getBoxes().isEmpty()) {
+            try {
+                java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(bais);
+                if (image == null) {
+                    log.warn("无法解析图片: taskId={}, frame={}", taskId, frameNumber);
+                    return processingResult;
+                }
+
+                processingResult.setImage(image);
+
+                // 读取溯源图片
+                if (traceabilityImageBytes != null && traceabilityImageBytes.length > 0) {
+                    processingResult.setTraceabilityImage(javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(traceabilityImageBytes)));
+                }
+
+                // 根据能力绘制图，并按照场景 ID 和能力名称绘制标签，包含多边形和掩码
+                processingResult.setProcessedImage(mergeDrawResultService.drawBounding(
+                    processingResult.getImage(),
+                    analysisResult,
+                    Boolean.TRUE.equals(camera.getIsPoly()),
+                    Boolean.TRUE.equals(camera.getIsMask()),
+                    true));
+
+                processingResult.setAnalysisResult(analysisResult);
+
+                // 只有检测出入侵人员才告警
+                processingResult.setCallBack(hasIntrusion);
+                processingResult.setHasResult(true);
+            } catch (Exception e) {
+                log.error("图片处理异常", e);
+                processingResult.setCallBack(false);
+            }
+        }
+
+        return processingResult;
     }
 
     /**
-     * 判断bbox是否在围栏内
+     * 判断bbox是否在围栏内（考虑坐标系缩放）
      *
-     * @param box       检测框
-     * @param fenceList 围栏列表
+     * @param box            检测框（原始分辨率）
+     * @param fenceList      围栏列表（640*360分辨率）
+     * @param originalWidth  原始图像宽度
+     * @param originalHeight 原始图像高度
      * @return 是否闯入
      */
-    private boolean isIntrusion(AnalysisResultVo.BBox box, List<PluginIdpVo> fenceList) {
-        // 计算bbox的中心点
-        float centerX = (box.getX1() + box.getX2()) / 2;
-        float centerY = (box.getY1() + box.getY2()) / 2;
+    private boolean isIntrusionScaled(AnalysisResultVo.BBox box, List<PluginIdpVo> fenceList, int originalWidth, int originalHeight) {
+        // 如果没有配置围栏信息，则认为所有区域都为有效区域
+        if (fenceList == null || fenceList.isEmpty()) {
+            return true;
+        }
 
-        // 检查中心点是否在任何一个围栏内
+        // 将bbox坐标从原始分辨率缩放到640*360的参考系中
+        float scaleW = 640.0f / originalWidth;
+        float scaleH = 360.0f / originalHeight;
+
+        // 计算缩放后的bbox中心点
+        float centerX = ((box.getX1() + box.getX2()) / 2) * scaleW;
+        float centerY = ((box.getY1() + box.getY2()) / 2) * scaleH;
+
+        // 检查中心点是否在任何一个围栏内（围栏已在640*360坐标系中）
         for (PluginIdpVo fence : fenceList) {
             if (isPointInPolygon(centerX, centerY, fence.getFenceInfo())) {
                 return true;

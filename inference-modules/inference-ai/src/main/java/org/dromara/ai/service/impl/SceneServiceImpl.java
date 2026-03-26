@@ -28,10 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.util.Collection;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
@@ -64,7 +61,9 @@ public class SceneServiceImpl implements ISceneService {
         }
 
         SceneVo sceneVo = sceneMapper.selectVoById(sceneId);
-
+        List<SceneAbility> sceneAbilities = sceneAbilityMapper.selectList(new LambdaQueryWrapper<SceneAbility>().eq(SceneAbility::getSceneId, sceneId));
+        List<Long> abilityIds = sceneAbilities.stream().map(SceneAbility::getAbilityId).toList();
+        sceneVo.setAbilityIds(abilityIds);
         RedisUtils.setCacheObject(key, sceneVo, Duration.ofSeconds(60));
 
         return sceneVo;
@@ -89,11 +88,22 @@ public class SceneServiceImpl implements ISceneService {
         doBeforeCreate(bo);
         Scene scene = MapstructUtils.convert(bo, Scene.class);
         sceneMapper.insert(scene);
-        // todo 插入能力列表
-        if (bo.getAbilityIds() != null && !bo.getAbilityIds().isEmpty()) {
 
+        if (bo.getAbilityIds() != null && !bo.getAbilityIds().isEmpty()) {
+            ArrayList<SceneAbility> sceneAbilities = new ArrayList<>();
+            for (Long abilityId : bo.getAbilityIds()) {
+                SceneAbility sceneAbility = new SceneAbility();
+                sceneAbility.setSceneId(scene.getSceneId());
+                sceneAbility.setAbilityId(abilityId);
+                sceneAbilities.add(sceneAbility);
+            }
+            sceneAbilityMapper.insertBatch(sceneAbilities);
         }
-        return MapstructUtils.convert(scene, SceneVo.class);
+        String key = String.join("::", "scene", "queryById", scene.getSceneId().toString());
+        SceneVo sceneVo = MapstructUtils.convert(scene, SceneVo.class);
+        sceneVo.setAbilityIds(bo.getAbilityIds());
+        RedisUtils.setCacheObject(key, sceneVo, Duration.ofSeconds(60));
+        return sceneVo;
     }
 
     @Override
@@ -102,8 +112,23 @@ public class SceneServiceImpl implements ISceneService {
         doBeforeUpdate(bo);
         Scene scene = MapstructUtils.convert(bo, Scene.class);
         sceneMapper.updateById(scene);
-        // todo 更新能力列表
-        return MapstructUtils.convert(scene, SceneVo.class);
+        sceneAbilityMapper.delete(new LambdaQueryWrapper<SceneAbility>().eq(SceneAbility::getSceneId, bo.getSceneId()));
+        ArrayList<SceneAbility> sceneAbilities = new ArrayList<>();
+        List<Long> abilityIds = bo.getAbilityIds();
+        for (Long abilityId : abilityIds) {
+            SceneAbility sceneAbility = new SceneAbility();
+            sceneAbility.setSceneId(bo.getSceneId());
+            sceneAbility.setAbilityId(abilityId);
+            sceneAbilities.add(sceneAbility);
+        }
+        if (!sceneAbilities.isEmpty()) {
+            sceneAbilityMapper.insertBatch(sceneAbilities);
+        }
+        String key = String.join("::", "scene", "queryById", bo.getSceneId().toString());
+        SceneVo sceneVo = MapstructUtils.convert(scene, SceneVo.class);
+        sceneVo.setAbilityIds(bo.getAbilityIds());
+        RedisUtils.setCacheObject(key, sceneVo, Duration.ofSeconds(60));
+        return sceneVo;
     }
 
     @Override
@@ -124,8 +149,8 @@ public class SceneServiceImpl implements ISceneService {
 
     @Override
     public List<SceneAbilityVo> selectSceneAbilityListBySceneId(Long sceneId) {
-        // todo 频率较高优化使用缓存
-//        String key = String.join("::", "scene_ability", "selectSceneAbilityListBySceneId", String.valueOf(sceneId));
+        // todo 频率较高使用缓存
+//        String key = String.join(":", "scene_ability", "selectSceneAbilityListBySceneId", String.valueOf(sceneId));
 
 //        RedisUtils.hasKey()
 
@@ -303,6 +328,37 @@ public class SceneServiceImpl implements ISceneService {
     public List<SceneVo> getEnableScenesByCameraId(String cameraId) {
         List<Long> sceneIds = cameraSceneService.selectSceneListByCameraId(cameraId).stream().map(CameraSceneVo::getSceneId).toList();
         return sceneMapper.selectVoList(Wrappers.<Scene>lambdaQuery().eq(Scene::getStatus, SceneStatus.ENABLE).in(Scene::getSceneId, sceneIds));
+    }
+
+    @Override
+    public String existsPluginizedScenes(List<Long> sceneIds) {
+        if (sceneIds == null || sceneIds.isEmpty()) {
+            return null;
+        }
+
+        String key = String.join(":", "scene", "existsPluginizedScenes", sceneIds.toString());
+
+        if (RedisUtils.hasKey(key)) {
+            return RedisUtils.getCacheObject(key);
+        }
+
+        List<Scene> scenes = sceneMapper.selectList(Wrappers.<Scene>lambdaQuery().in(Scene::getSceneId, sceneIds));
+
+        Optional<Scene> optional = scenes.stream().filter(scene -> scene.getPluginCode() != null && !scene.getPluginCode().isEmpty()).findFirst();
+
+        if (optional.isPresent()){
+            RedisUtils.setCacheObject(key, optional.get().getPluginCode(), Duration.ofSeconds(60));
+            return optional.get().getPluginCode();
+        }
+
+        return null;
+    }
+
+    @Override
+    public void updateStatus(Long sceneId, SceneStatus sceneStatus) {
+        sceneMapper.update(null, Wrappers.lambdaUpdate(Scene.class)
+            .eq(Scene::getSceneId, sceneId)
+            .set(Scene::getStatus, sceneStatus));
     }
 
     /**

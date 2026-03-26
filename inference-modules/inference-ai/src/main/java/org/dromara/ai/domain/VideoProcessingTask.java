@@ -32,6 +32,18 @@ public class VideoProcessingTask implements Serializable {
     @TableField("error_message")
     private String errorMessage;
 
+    /**
+     * 视频文件URL
+     */
+    @TableField("file_url")
+    private String fileUrl;
+
+    /**
+     * 批处理任务ID
+     */
+    @TableField("batch_task_item_id")
+    private Long batchTaskItemId;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 

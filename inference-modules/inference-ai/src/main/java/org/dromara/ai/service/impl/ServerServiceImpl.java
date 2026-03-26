@@ -78,7 +78,10 @@ public class ServerServiceImpl implements IServerService {
      */
     @Override
     public ServerVo selectServerById(Long serverId) {
-        return serverMapper.selectVoById(serverId);
+        ServerVo serverVo = serverMapper.selectVoById(serverId);
+        ServerLabel serverLabel = serverLabelMapper.selectOne(new LambdaQueryWrapper<ServerLabel>().eq(ServerLabel::getServerId, serverId));
+        serverVo.setLabelId(serverLabel.getLabelId());
+        return serverVo;
     }
 
     @Override
@@ -321,17 +324,8 @@ public class ServerServiceImpl implements IServerService {
                     // 通过标签ID获取标签
                     LabelVo labelVo = labelService.selectLabelById(serverLabel.getLabelId());
                     if (labelVo.getClassId() == classId && labelVo.getModelId().equals(modelVersionVo.getModelId())) {
-                        // 如果是复合服务中的子服务，需要找到父服务
-                        if (!serverVo.getType().isComposite()) {
-                            // 检查是否为其他复合服务的子服务
-                            ServerVo parentServer = findParentServer(serverId);
-                            ServerVo result = parentServer != null ? parentServer : serverVo;
-                            RedisUtils.setCacheObject(key, result, Duration.ofSeconds(60));
-                            return result;
-                        } else {
-                            RedisUtils.setCacheObject(key, serverVo, Duration.ofSeconds(60));
-                            return serverVo; // 复合服务本身
-                        }
+                        RedisUtils.setCacheObject(key, serverVo, Duration.ofSeconds(60));
+                        return serverVo;
                     }
                 }
             }
@@ -345,7 +339,25 @@ public class ServerServiceImpl implements IServerService {
     public TableDataInfo<ServerVo> queryPageList(ServerBo bo, PageQuery pageQuery) {
         LambdaQueryWrapper<Server> lqw = buildQueryWrapper(bo);
         Page<ServerVo> result = serverMapper.selectVoPage(pageQuery.build(), lqw);
+        for (ServerVo record : result.getRecords()) {
+            Set<Long> labelIds = new HashSet<>();
+            setChildLabelIds(record.getServerId(), labelIds);
+
+            record.setModelNameList(labelService.selectModelNameByLabelIds(labelIds));
+        }
         return TableDataInfo.build(result);
+    }
+
+    private void setChildLabelIds(Long serverId, Set<Long> labelIds) {
+        ServerVo child = selectServerById(serverId);
+        if (child.getType().equals(ServerType.SINGLE)) {
+            labelIds.add(child.getLabelId());
+        } else {
+            List<Long> serverChildIdList = child.getChildToList();
+            for (Long childId : serverChildIdList) {
+                setChildLabelIds(childId, labelIds);
+            }
+        }
     }
 
     /**

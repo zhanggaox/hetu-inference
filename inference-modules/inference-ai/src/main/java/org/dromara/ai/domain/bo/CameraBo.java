@@ -38,7 +38,7 @@ public class CameraBo implements Serializable {
     private String cameraName;
 
     /**
-     * 接入类型 视频流：0 图片：1
+     * 接入类型 0-视频流，1-图片，2-其他(暂不可用)
      */
     @NotNull(message = "接入类型不能为空")
     private AccessType accessType;

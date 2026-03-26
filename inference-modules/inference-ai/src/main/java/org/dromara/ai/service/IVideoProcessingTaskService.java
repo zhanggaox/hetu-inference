@@ -2,6 +2,7 @@ package org.dromara.ai.service;
 
 import cn.hutool.crypto.digest.MD5;
 import org.dromara.ai.domain.VideoProcessingTask;
+import org.dromara.ai.domain.bo.CreateVideoFileProcessingBo;
 import org.dromara.ai.domain.vo.VideoProcessingTaskVo;
 
 import java.util.List;
@@ -55,4 +56,19 @@ public interface IVideoProcessingTaskService {
      * 根据摄像头ID，删除所有任务
      */
     void deleteTasksByCameraId(String cameraId, Long taskId);
+
+    /**
+     * 根据ID，删除任务
+     */
+    void deleteTasksById(Long taskId);
+
+
+    /**
+     * 创建视频文件处理任务
+     *
+     * @param bo 视频处理任务参数
+     * @return 视频处理任务
+     */
+    VideoProcessingTask createVideoFileProcessingTask(CreateVideoFileProcessingBo bo);
+
 }

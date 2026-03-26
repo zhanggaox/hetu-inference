@@ -31,4 +31,9 @@ public class CreateImageProcessingBo {
      * 图片接入自定义参数
      */
     private String imageExt;
+
+    /**
+     * 批处理任务ID
+     */
+    private Long batchTaskItemId;
 }

@@ -109,6 +109,11 @@
             <artifactId>inference-ai</artifactId>
         </dependency>
 
+<!--        <dependency>-->
+<!--            <groupId>org.dromara</groupId>-->
+<!--            <artifactId>inference-vllm-vision-agent</artifactId>-->
+<!--        </dependency>-->
+
         <!-- skywalking 整合 logback -->
 <!--        <dependency>-->
 <!--            <groupId>org.apache.skywalking</groupId>-->

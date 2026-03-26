@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-package ai;
+package org.dromara.ai;
 
-// 推理服务
+// 推理服务（昇腾版本，对齐原 ai-service 接口）
 service Inference {
-    // 单次预测（图片/批处理）
+    // 单次预测（图片/批处理）- 支持多模型并发聚合
     rpc Predict(PredictRequest) returns (AnalysisResult);
 
-    // 图片对比
+    // 图片对比（detect-only 模式下返回不支持错误）
     rpc ComparisonPredict(ComparisonPredictRequest) returns (AnalysisResult);
 
     // 健康检查
@@ -17,8 +17,8 @@ service Inference {
 // 图片对比请求体
 message ComparisonPredictRequest {
     string trace_id = 1;                    // 追踪ID
-    bytes image_bytes = 2;                  // 原图片本地路径
-    bytes comparison_image_bytes = 3;       // 对比图片本地路径
+    string image_path = 2;                  // 原图片本地路径
+    string comparison_image_path = 3;       // 对比图片本地路径
     PredictParams params = 4;               // 预测参数
     bool viz = 5;                           // 是否生成可视化
     bool isMask = 6;                        // 是否生成掩码信息
@@ -27,43 +27,43 @@ message ComparisonPredictRequest {
 // 预测请求
 message PredictRequest {
     string trace_id = 1;                    // 追踪ID
-    string image_path = 2;                   // 图片本地路径
+    string image_path = 2;                  // 图片本地路径
     bytes jpeg_bytes = 3;                   // JPEG字节数据
     PredictParams params = 5;               // 预测参数
-    bool viz = 6;                          // 是否生成可视化
-    bool isMask = 7;                        // 是否生成掩码信息
+    bool viz = 6;                           // 是否生成可视化（detect-only 忽略）
+    bool isMask = 7;                        // 是否生成掩码信息（detect-only 忽略）
     string frame_id = 8;                    // 帧ID
+    string task_id = 9;                    // 任务ID
 }
 
 // 预测参数
 message PredictParams {
-    string model = 1;                       // 模型别名
-    int32 imgsz = 2;                       // 图片尺寸
-    float conf = 3;                        // 置信度阈值
-    float iou = 4;                         // IoU阈值
-    repeated int32 classes = 5;            // 指定类别
-    string device = 6;                      // 设备
-    bool half = 7;                         // 半精度
-    map<string, string> extra = 8;         // 额外参数
-    bool use_track = 9;
-    string tracker = 10;
+    string model = 1;              // 模型别名列表（单模型传一个，多模型传多个）
+    int32 imgsz = 2;                        // 图片尺寸
+    float conf = 3;                         // 置信度阈值
+    float iou = 4;                          // IoU阈值
+    repeated int32 classes = 5;             // 指定类别
+    string device = 6;                      // 设备（昇腾侧忽略，由服务端决定）
+    bool half = 7;                          // 半精度（昇腾侧忽略）
+    map<string, string> extra = 8;          // 额外参数
 }
 
 // 分析结果消息
 message AnalysisResult {
-    string trace_id = 1;                  // 图片任务追踪ID
+    string trace_id = 1;                    // 图片任务追踪ID
     string frame_id = 2;
     string camera_id = 3;
     repeated BBox boxes = 4;                // 矩形
-    repeated Polygon polys = 5;             // 多边形
+    repeated Polygon polys = 5;             // 多边形（detect-only 为空）
     ImageSize image_size = 6;               // 分辨率
     TimingInfo timing = 7;
-    MaskAreaInfo mask_area = 8;
-    ModelMeta model_meta = 9;                // 模型元数据
+    MaskAreaInfo mask_area = 8;             // 掩码面积（detect-only 全为0）
+    ModelMeta model_meta = 9;               // 模型元数据
     int64 timestamp = 10;                   // 时间戳
     float iou = 11;                         // 覆盖默认IoU阈值
-    int32 status_code = 12;                 // 状态码
+    int32 status_code = 12;                 // 状态码（0=成功）
     string message = 13;                    // 消息
+    string task_id = 14;                    // 任务ID
 }
 
 // 边界框
@@ -75,11 +75,11 @@ message BBox {
     float confidence = 5;
     int32 class_id = 6;
     string class_name = 7;
-    string model = 8;
+    string model = 8;                       // 来源模型名称
     int64 scene_id = 9;
 }
 
-// 多边形
+// 多边形（detect-only 下不使用）
 message Polygon {
     repeated Point points = 1;
     float confidence = 2;
@@ -99,24 +99,27 @@ message Point {
 message ImageSize {
     int32 width = 1;
     int32 height = 2;
+    int32 originalWidth = 3; // 原始宽度
+    int32 originalHeight = 4; // 原始高度
+    double scaleRatio = 5;  // 原始/缩放比例
 }
 
 // 模型元数据
 message ModelMeta {
     string name = 1;
     string version = 2;
-    string task_type = 3;                  // detect/segment
-    string ultralytics_version = 4;
+    string task_type = 3;                   // detect（昇腾detect-only）
+    string ultralytics_version = 4;         // 昇腾侧置空
 }
 
 // 时间统计
 message TimingInfo {
-    float decode_ms = 1;                   // 解码时间
-    float preprocess_ms = 2;               // 预处理时间
-    float inference_ms = 3;                // 推理时间
-    float postprocess_ms = 4;              // 后处理时间
-    float io_ms = 5;                       // IO时间
-    float total_ms = 6;                    // 总时间
+    float decode_ms = 1;                    // 解码时间
+    float preprocess_ms = 2;                // 预处理时间
+    float inference_ms = 3;                 // 推理时间
+    float postprocess_ms = 4;               // 后处理时间
+    float io_ms = 5;                        // IO时间
+    float total_ms = 6;                     // 总时间
 }
 
 // 健康检查请求
@@ -125,46 +128,46 @@ message HealthRequest {
 
 // 健康检查结果
 message HealthResult {
-    string status = 1;                     // 状态：OK/ERROR
-    string version = 2;                    // 服务版本
-    repeated ModelStatus models = 3;       // 模型状态
-    SystemInfo system = 4;                 // 系统信息
+    string status = 1;                      // 状态：OK/ERROR
+    string version = 2;                     // 服务版本
+    repeated ModelStatus models = 3;        // 模型状态
+    SystemInfo system = 4;                  // 系统信息
 }
 
 // 模型状态
 message ModelStatus {
-    string name = 1;                       // 模型名称
-    string status = 2;                     // 加载状态
-    string path = 3;                       // 模型路径
-    string task_type = 4;                  // 任务类型
+    string name = 1;                        // 模型名称
+    string status = 2;                      // 加载状态
+    string path = 3;                        // 模型路径
+    string task_type = 4;                   // 任务类型
+    string device = 5;                      // 设备信息（如 "ascend:0"）
 }
 
 // 系统信息
 message SystemInfo {
-    repeated GPUInfo gpus = 1;             // GPU信息
-    QueueInfo queues = 2;                  // 队列信息
+    repeated NPUInfo npus = 1;              // NPU信息
+    QueueInfo queues = 2;                   // 队列信息
 }
 
-// GPU信息
-message GPUInfo {
-    int32 index = 1;                       // GPU索引
-    float utilization = 2;                 // 利用率
-    int64 memory_used = 3;                 // 已用显存
-    int64 memory_total = 4;                // 总显存
+// NPU信息（昇腾设备）
+message NPUInfo {
+    int32 index = 1;                        // NPU索引
+    float utilization = 2;                  // 利用率（第一期可置0）
+    int64 memory_used = 3;                  // 已用显存（第一期可置0）
+    int64 memory_total = 4;                 // 总显存（第一期可置0）
 }
 
 // 队列信息
 message QueueInfo {
-    int32 realtime_size = 1;               // 实时队列大小
-    int32 batch_size = 2;                  // 批处理队列大小
-    int64 dropped_frames = 3;              // 丢弃帧数
+    int32 pending_size = 1;                 // 待处理队列大小
+    int64 dropped_requests = 2;             // 丢弃请求数
 }
 
-// 掩码面积信息
+// 掩码面积信息（detect-only 全为0）
 message MaskAreaInfo {
-    float overall_ratio = 1;                                 // 总体面积比例
-    repeated PerClassRatiosInfo per_class_ratios = 2;        // 每类别面积比例
-    repeated float per_instance_ratios = 3;                  // 每实例面积比例（可选）
+    float overall_ratio = 1;                // 总体面积比例
+    repeated PerClassRatiosInfo per_class_ratios = 2;
+    repeated float per_instance_ratios = 3;
 }
 
 message PerClassRatiosInfo {
@@ -175,8 +178,3 @@ message PerClassRatiosInfo {
     int64 scene_id = 5;
 }
 
-// 回调响应
-message CallbackResponse {
-    bool success = 1;
-    string message = 2;
-}

@@ -8,6 +8,7 @@ import org.dromara.ai.enumeration.AbilityStatus;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.Date;
+import java.util.List;
 
 /**
  * 能力视图对象
@@ -71,4 +72,9 @@ public class AbilityVo implements Serializable {
      * 更新时间
      */
     private Date updateTime;
+
+    /**
+     * 关联的服务ID列表
+     */
+    private List<Long> serverIds;
 }

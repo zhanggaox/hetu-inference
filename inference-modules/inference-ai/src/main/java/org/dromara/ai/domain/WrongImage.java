@@ -3,6 +3,7 @@ package org.dromara.ai.domain;
 import com.baomidou.mybatisplus.annotation.*;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
+import org.dromara.ai.enumeration.SampleType;
 
 import java.io.Serial;
 import java.io.Serializable;
@@ -17,7 +18,7 @@ import java.util.List;
  */
 @Data
 @TableName("ai_wrong_image")
-public class WrongImage  implements Serializable {
+public class WrongImage implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -38,10 +39,10 @@ public class WrongImage  implements Serializable {
      */
     private String imageName;
 
-     /**
+    /**
      * 所属场景ID列表
      */
-     @TableField(value = "scene_id_list", typeHandler = JacksonTypeHandler.class)
+    @TableField(value = "scene_id_list", typeHandler = JacksonTypeHandler.class)
     private List<Long> sceneIdList;
 
     /**
@@ -49,6 +50,11 @@ public class WrongImage  implements Serializable {
      */
     @TableField(value = "model_version_id_list", typeHandler = JacksonTypeHandler.class)
     private List<Long> modelVersionIdList;
+
+    /**
+     * 样本类型
+     */
+    private SampleType sampleType;
 
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;

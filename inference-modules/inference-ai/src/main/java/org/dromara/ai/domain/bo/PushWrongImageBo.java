@@ -1,6 +1,7 @@
 package org.dromara.ai.domain.bo;
 
 import lombok.Data;
+import org.dromara.ai.enumeration.SampleType;
 
 import java.util.List;
 
@@ -12,6 +13,11 @@ import java.util.List;
  */
 @Data
 public class PushWrongImageBo {
+
+    /**
+     * 告警推送id
+     */
+    private String callBackId;
 
     /**
      * 误识别图片(Base64编码)
@@ -27,4 +33,9 @@ public class PushWrongImageBo {
      * 所属场景ID列表
      */
     private List<String> sceneIdList;
+
+    /**
+     * 样本类型
+     */
+    private SampleType sampleType;
 }

@@ -1,0 +1,218 @@
+// vision_agent.proto
+// VisionAgentService: 视觉检测服务定义
+
+syntax = "proto3";
+
+package ai_service.v1;
+
+import "com/ai_service/v1/common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.ai_service.v1";
+option go_package = "ai_service/v1;ai_service_v1";
+
+// ============================================================================
+// 服务定义
+// ============================================================================
+
+service VisionAgentService {
+    // 单次检测请求（支持单张或多张图片）
+    rpc Detect(DetectRequest) returns (DetectResponse);
+
+    // 批量检测请求
+    rpc DetectBatch(DetectBatchRequest) returns (DetectBatchResponse);
+
+    // 健康检查
+    rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+// ============================================================================
+// 图片输入
+// ============================================================================
+
+message ImageInput {
+    string imageId = 1;         // 图片唯一标识
+
+    oneof source {
+        bytes data = 2;           // 原始图片字节
+        string uri = 3;           // 图片URI（本地路径或URL）
+    }
+
+    string mimeType = 4;        // MIME类型: image/jpeg, image/png 等
+    int32 width = 5;            // 图片宽度（可选，用于预校验）
+    int32 height = 6;           // 图片高度（可选，用于预校验）
+}
+
+// ============================================================================
+// 推理选项
+// ============================================================================
+
+message InferenceOptions {
+    float scoreThreshold = 1;   // 置信度阈值 (默认 0.3)
+    float iouThreshold = 2;     // IoU阈值 (默认 0.5)
+    int32 topK = 3;             // 每张图最多返回的框数 (默认 100)
+
+    bool returnRenderedImage = 4;   // 是否返回渲染后的图片
+    bool returnIntermediate = 5;    // 是否返回中间结果（翻译结果等）
+    bool returnCropped = 6;         // 是否返回裁剪的目标区域
+
+    CoordinateType coordinateType = 7;    // 坐标类型
+    BoundingBoxFormat boundingBoxFormat = 8;  // 边界框格式
+
+    repeated string tagWhitelist = 9;   // 标签白名单（为空则不限制）
+    repeated string tagBlacklist = 10;  // 标签黑名单
+
+    int32 maxImageSizeBytes = 11;   // 单张图片最大字节数
+    int32 timeoutMs = 12;           // 超时时间（毫秒）
+}
+
+// ============================================================================
+// 检测请求/响应
+// ============================================================================
+
+message DetectRequest {
+    string promptA = 1;             // 中文提示词
+    repeated ImageInput images = 2; // 输入图片列表
+    TaskMeta meta = 3;              // 任务元数据
+    InferenceOptions options = 4;   // 推理选项
+}
+
+message DetectResponse {
+    TaskMeta meta = 1;                          // 任务元数据
+    repeated ImageDetections results = 2;       // 每张图的检测结果
+    repeated RenderedImageRef renderedImages = 3;   // 渲染后的图片
+    PromptTranslationResult translation = 4;    // 翻译结果
+    TimingInfo timing = 5;                      // 耗时信息
+    repeated string warnings = 6;               // 警告信息
+    repeated ErrorDetail errors = 7;            // 错误详情
+    ResponseStatus status = 8;                  // 响应状态
+}
+
+// ============================================================================
+// 批量请求/响应
+// ============================================================================
+
+message DetectBatchRequest {
+    repeated DetectRequest requests = 1;
+    TaskMeta batchMeta = 2;         // 批次级别元数据
+    bool failFast = 3;              // 遇到错误是否立即停止
+}
+
+message DetectBatchResponse {
+    TaskMeta batchMeta = 1;
+    repeated DetectResponse responses = 2;
+    TimingInfo timing = 3;
+    ResponseStatus status = 4;
+    repeated ErrorDetail errors = 5;
+}
+
+// ============================================================================
+// 检测结果
+// ============================================================================
+
+// 单张图片的检测结果
+message ImageDetections {
+    string imageId = 1;
+    repeated Detection detections = 2;
+    int32 width = 3;                // 原图宽度
+    int32 height = 4;               // 原图高度
+}
+
+// 单个检测框
+message Detection {
+    BoundingBox box = 1;
+    repeated Label labels = 2;      // 可能有多个标签
+    float score = 3;                // 总体置信度
+    string detectionId = 4;         // 检测框唯一ID
+    map<string, string> attributes = 5;  // 额外属性
+}
+
+// 边界框
+message BoundingBox {
+    float x1 = 1;     // 左上角 x 或 中心 x
+    float y1 = 2;     // 左上角 y 或 中心 y
+    float x2 = 3;     // 右下角 x 或 宽度
+    float y2 = 4;     // 右下角 y 或 高度
+    BoundingBoxFormat format = 5;
+    CoordinateType coordinateType = 6;
+}
+
+// 标签
+message Label {
+    string name = 1;          // 标签名称（英文）
+    string displayName = 2;   // 显示名称（可本地化）
+    float score = 3;          // 该标签的置信度
+    string category = 4;      // 所属类别
+}
+
+// ============================================================================
+// 渲染图片
+// ============================================================================
+
+message RenderedImageRef {
+    string imageId = 1;
+
+    oneof content {
+        bytes data = 2;         // 图片字节
+        string uri = 3;         // 存储URI
+    }
+
+    string mimeType = 4;
+    int32 width = 5;
+    int32 height = 6;
+    int64 sizeBytes = 7;
+}
+
+// ============================================================================
+// 翻译结果
+// ============================================================================
+
+message PromptTranslationResult {
+    string originalPrompt = 1;      // 原始中文提示词
+    repeated string englishTags = 2;    // 翻译后的英文标签
+    string rawTranslation = 3;      // 原始翻译文本
+    float confidence = 4;           // 翻译置信度
+    repeated TagValidation tagValidations = 5;  // 标签验证结果
+}
+
+message TagValidation {
+    string tag = 1;
+    bool isValid = 2;
+    string normalizedTag = 3;       // 标准化后的标签
+    string reason = 4;              // 无效原因
+}
+
+// ============================================================================
+// 状态枚举
+// ============================================================================
+
+enum ResponseStatus {
+    RESPONSE_STATUS_UNSPECIFIED = 0;
+    RESPONSE_STATUS_OK = 1;         // 全部成功
+    RESPONSE_STATUS_PARTIAL = 2;    // 部分成功
+    RESPONSE_STATUS_FAILED = 3;     // 全部失败
+}
+
+// ============================================================================
+// 健康检查
+// ============================================================================
+
+message HealthRequest {
+    bool detailed = 1;              // 是否返回详细信息
+}
+
+message HealthResponse {
+    bool healthy = 1;
+    string version = 2;
+    int64 uptimeSeconds = 3;
+    repeated DependencyStatus dependencies = 4;
+    map<string, string> metadata = 5;
+}
+
+message DependencyStatus {
+    string name = 1;
+    bool healthy = 2;
+    string status = 3;
+    string message = 4;
+    int64 latencyMs = 5;
+}

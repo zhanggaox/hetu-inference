@@ -16,6 +16,9 @@
     <modules>
         <module>inference-plugin-idp</module>
         <module>inference-plugin-cyanobacteria</module>
+        <module>inference-plugin-crowded-ships</module>
+        <module>inference-plugin-surface-garbage</module>
+        <module>inference-plugin-illegal-parking</module>
     </modules>
 
     <dependencies>

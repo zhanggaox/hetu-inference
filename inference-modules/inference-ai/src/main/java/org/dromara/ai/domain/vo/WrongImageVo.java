@@ -3,6 +3,7 @@ package org.dromara.ai.domain.vo;
 import io.github.linpeilie.annotations.AutoMapper;
 import lombok.Data;
 import org.dromara.ai.domain.WrongImage;
+import org.dromara.ai.enumeration.SampleType;
 
 import java.io.Serial;
 import java.io.Serializable;
@@ -46,6 +47,11 @@ public class WrongImageVo implements Serializable {
      * 所属模型版本列表
      */
     private List<Long> modelVersionIdList;
+
+    /**
+     * 样本类型
+     */
+    private SampleType sampleType;
 
     private Date createTime;
 

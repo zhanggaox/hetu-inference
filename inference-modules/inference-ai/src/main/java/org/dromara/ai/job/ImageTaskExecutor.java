@@ -11,12 +11,14 @@ import org.dromara.ai.service.IMinioService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 图片分析任务作业调度
@@ -25,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * @since 2025-08-19  11:51:28
  */
 @Slf4j
-//@Component
+@Component
 @RequiredArgsConstructor
 public class ImageTaskExecutor {
     private final ICameraService cameraService;
@@ -42,7 +44,7 @@ public class ImageTaskExecutor {
     public void schedulePendingImageTasks() {
         try {
             // 获取开启分析图片的摄像头列表
-            Set<String> enabledCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.RUNNING, AccessType.IMAGE);
+            Set<String> enabledCameraIds = cameraService.getCameraIdsByStatusAndType(CameraStatus.RUNNING, Arrays.asList(AccessType.IMAGE, AccessType.MEDIA));
 
             if (!enabledCameraIds.isEmpty()) {
                 List<ImageProcessingTask> pendingTasks = imageTaskService.findPendingTasks(enabledCameraIds.stream().toList(), 20);
@@ -86,6 +88,9 @@ public class ImageTaskExecutor {
     public void cleanupExpiredImages() {
         try {
             cameraService.getCameraListByType(AccessType.IMAGE).forEach(camera -> {
+                if (Objects.isNull(camera.getImageRetentionDays())) {
+                    return;
+                }
                 log.info("清理过期图片: cameraId={}", camera.getCameraId());
                 OSS_CONFIG_KEY.forEach(configKey -> {
                     minioService.cleanupExpiredImages(configKey, camera.getCameraId(), camera.getImageRetentionDays());
