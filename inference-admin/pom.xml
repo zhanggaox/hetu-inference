@@ -109,10 +109,17 @@
             <artifactId>inference-ai</artifactId>
         </dependency>
 
-<!--        <dependency>-->
-<!--            <groupId>org.dromara</groupId>-->
-<!--            <artifactId>inference-vllm-vision-agent</artifactId>-->
-<!--        </dependency>-->
+<!--        对外不需要打包 -->
+        <dependency>
+            <groupId>org.dromara</groupId>
+            <artifactId>inference-vllm-vision-agent</artifactId>
+        </dependency>
+
+<!--        对外不需要打包 -->
+        <dependency>
+            <groupId>org.dromara</groupId>
+            <artifactId>inference-train</artifactId>
+        </dependency>
 
         <!-- skywalking 整合 logback -->
 <!--        <dependency>-->

@@ -6,6 +6,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.ai.domain.MinioStorage;
+import org.dromara.ai.domain.ImageProcessingTask;
 import org.dromara.ai.domain.VideoTaskLog;
 import org.dromara.ai.domain.vo.AlgorithmResultVo;
 import org.dromara.ai.domain.vo.AnalysisResultVo;
@@ -192,6 +193,7 @@ public class AiVideoNotificationConsumer implements EnvironmentAware {
     private void handleMessage(AiVideoNotificationMessage message) {
         String cameraId = message.getCameraId();
         Long taskId = message.getTaskId();
+        Long batchTaskItemId = message.getBatchTaskItemId();
         AnalysisResultVo originalResult = message.getResult(); // 已经是 Server 级别的结果
         // 确保 originalResult 中包含 taskId (防止消息体中 result.taskId 为空导致后续日志缺失)
         if (originalResult != null && StringUtils.isEmpty(originalResult.getTaskId())) {
@@ -298,11 +300,30 @@ public class AiVideoNotificationConsumer implements EnvironmentAware {
                         traceabilityImageUrl,
                         processedImageUrl,
                         processedFileName,
-                        cameraId);
+                        cameraId,
+                        batchTaskItemId);
 
                     if (Boolean.TRUE.equals(processingResult.getCallBack())) {
-                        // 异步通知（会在内部将 Ability 匹配到 Scene）
-                        notificationService.notifyDownstream(taskLog);
+                        // 批量静态分析中的视频，统一使用图片任务的回调逻辑
+                        if (batchTaskItemId != null) {
+                            // 创建一个临时的 ImageProcessingTask 来复用图片回调逻辑
+                            ImageProcessingTask imageTask = new ImageProcessingTask();
+                            imageTask.setTaskId(taskLog.getLogId());
+                            imageTask.setCameraId(taskLog.getCameraId());
+                            imageTask.setLocalImageUrl(taskLog.getOriginalImageUrl());
+                            imageTask.setComparisonLocalImageUrl(null);
+                            imageTask.setProcessedImageUrl(taskLog.getProcessedImageUrl());
+                            imageTask.setProcessedImageName(taskLog.getProcessedImageName());
+                            imageTask.setTraceabilityImageUrl(taskLog.getTraceabilityImageUrl());
+                            imageTask.setAnalysisResult(taskLog.getAnalysisResult());
+                            imageTask.setTaskStatus(org.dromara.ai.enumeration.ImageTaskStatus.COMPLETED);
+                            imageTask.setBatchTaskItemId(batchTaskItemId);
+                            
+                            notificationService.notifyDownstreamForBatchAnalysis(imageTask);
+                        } else {
+                            // 异步通知（会在内部将 Ability 匹配到 Scene）
+                            notificationService.notifyDownstream(taskLog);
+                        }
                     }
 
                     log.info("告警日志保存完成: logId={}, taskId={}, frame={}", taskLog.getLogId(), taskId, frameNumber);
@@ -332,7 +353,7 @@ public class AiVideoNotificationConsumer implements EnvironmentAware {
 
     private VideoTaskLog createVideoTaskLog(AnalysisResultVo originalResult, AnalysisResultVo result, String originalImageUrl,
                                             String traceabilityImageUrl, String processedImageUrl,
-                                            String processedFileName, String cameraId) {
+                                            String processedFileName, String cameraId, Long batchTaskItemId) {
         VideoTaskLog taskLog = new VideoTaskLog();
         // 根据实际的 VideoTaskLog 结构设置字段
         taskLog.setVTaskId(StringUtils.isEmpty(result.getTaskId()) ? 0L : Long.valueOf(result.getTaskId()));
@@ -342,6 +363,7 @@ public class AiVideoNotificationConsumer implements EnvironmentAware {
         taskLog.setProcessedImageUrl(StringUtils.isEmpty(processedImageUrl) ? "" : processedImageUrl);
         taskLog.setProcessedImageName(StringUtils.isEmpty(processedFileName) ? "" : processedFileName);
         taskLog.setFrameId(result.getFrameId());
+        taskLog.setBatchTaskItemId(batchTaskItemId);
         taskLog.setLogTime(new Date());
 
         AlgorithmResultVo.Result analysisResult = new AlgorithmResultVo.Result();

@@ -369,6 +369,11 @@
                 <version>${revision}</version>
             </dependency>
 
+            <dependency>
+                <groupId>org.dromara</groupId>
+                <artifactId>inference-train</artifactId>
+                <version>${revision}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -483,6 +488,16 @@
     </build>
 
     <repositories>
+
+<!--        <repository>-->
+<!--            <id>huawei public</id>-->
+<!--            <name>huawei maven</name>-->
+<!--            <url>https://developer.huawei.com/repo/</url>-->
+<!--            <releases>-->
+<!--                <enabled>true</enabled>-->
+<!--            </releases>-->
+<!--        </repository>-->
+
         <repository>
             <id>public</id>
             <name>huawei nexus</name>

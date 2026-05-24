@@ -73,6 +73,7 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
     private final PluginManager pluginManager;
     private final IVideoProcessingTaskService videoProcessingTaskService;
     private final IBatchStaticAnalysisService batchStaticAnalysisService;
+    private final ISceneNotifyDedupConfigService sceneNotifyDedupConfigService;
 
     // 组件
     private FrameAggregator frameAggregator;
@@ -123,7 +124,7 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
             sceneService, pluginManager,
             modelVersionService, labelService, serverService, onnxInferenceEngine);
 
-        this.pipelineOrchestrator = new VideoPipelineOrchestrator(cameraService, frameAggregator);
+        this.pipelineOrchestrator = new VideoPipelineOrchestrator(cameraService, frameAggregator, sceneNotifyDedupConfigService);
         log.info("AlgorithmService初始化完成");
     }
 
@@ -580,7 +581,8 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
                                                     analysisResult,
                                                     jpegBytes,
                                                     traceabilityJpeg,
-                                                    frameNumber
+                                                    frameNumber,
+                                                    batchTaskItemId
                                                 );
 
                                                 String payload = JsonUtils.toJsonString(msg);
@@ -915,9 +917,6 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
     private void startIdleStopMonitor(VideoInferenceTask task) {
         if (task == null) return;
 
-        // 两类自动停止：
-        // 1) 源流URL失效/重连失败：连续 N 次打开失败 => 立刻停止
-        // 2) 源流URL有效但长期无有效帧：连续 timeoutMs 无有效帧 => 停止
         if (!idleStopEnabled && !openFailStopEnabled) {
             return;
         }
@@ -925,14 +924,12 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
         final long taskId = task.getTaskId();
         final String cameraId = task.getCameraId();
 
-        // 统一调度周期：优先满足‘URL失效’快速释放资源
         long intervalMs = idleStopCheckIntervalMs;
         if (openFailStopEnabled) {
             intervalMs = Math.min(intervalMs, openFailCheckIntervalMs);
         }
         if (intervalMs < 500) intervalMs = 500;
 
-        // 任务刚启动时尽快开始监控（尤其是URL失效场景）
         long initialDelayMs = Math.min(1000, intervalMs);
 
         task.getScheduledTaskExecutor().scheduleAtFixedRate(() -> {
@@ -941,63 +938,57 @@ public class AlgorithmServiceImpl implements IAlgorithmService {
                     return;
                 }
 
-                // --- 1) URL失效/重连失败：连续打开失败次数达到阈值 => 停止 ---
-                int openFailCount = -1;
-                if (openFailStopEnabled) {
-                    openFailCount = pipelineOrchestrator.getConsecutiveOpenFailureCount(taskId);
-                    if (openFailCount >= openFailMaxFailures) {
-                        boolean first = pipelineOrchestrator.markAutoStopTriggered(taskId);
-                        if (!first) {
-                            return;
-                        }
-                        log.warn("[AUTO_STOP][URL_INVALID] taskId={}, cameraId={}, openFailCount={}>= {}, 将停止任务并关闭摄像头", taskId, cameraId, openFailCount, openFailMaxFailures);
-                        new Thread(() -> {
-                            try {
-                                stopProcessVideo(taskId);
-                            } catch (Exception e) {
-                                log.error("[AUTO_STOP][URL_INVALID] 停止任务失败: taskId={}, {}", taskId, e.getMessage(), e);
-                            }
-                            try {
-                                tryCloseCamera(cameraId);
-                            } catch (Exception e) {
-                                log.warn("[AUTO_STOP][URL_INVALID] 关闭摄像头失败: cameraId={}, {}", cameraId, e.getMessage());
-                            }
-                        }, "AutoStop-UrlFail-" + taskId).start();
+                int openFailCount = pipelineOrchestrator.getConsecutiveOpenFailureCount(taskId);
+                long noAnyFrameMs = pipelineOrchestrator.getNoAnyFrameDurationMs(taskId);
+                long noValidFrameMs = pipelineOrchestrator.getNoValidFrameDurationMs(taskId);
+                boolean sourceLost = pipelineOrchestrator.isSourceLost(taskId);
+                boolean sourceDead = pipelineOrchestrator.isSourceDead(taskId);
+
+                // 解码线程内部已经在做“连续无新帧超阈值 => 立即开始第1次重连”，
+                // 这里不要因为短时抖动/临时无帧而提前停任务；只有在连续重连失败达到阈值后才判死源。
+                if (openFailStopEnabled && (sourceDead || openFailCount >= openFailMaxFailures)) {
+                    boolean first = pipelineOrchestrator.markAutoStopTriggered(taskId);
+                    if (!first) {
                         return;
                     }
+                    log.warn("[AUTO_STOP][SOURCE_DEAD] taskId={}, cameraId={}, openFailCount={}>= {}, noValidFrameMs={}, 将停止任务并关闭摄像头",
+                        taskId, cameraId, openFailCount, openFailMaxFailures, noValidFrameMs);
+                    new Thread(() -> {
+                        try {
+                            stopProcessVideo(taskId);
+                        } catch (Exception e) {
+                            log.error("[AUTO_STOP][SOURCE_DEAD] 停止任务失败: taskId={}, {}", taskId, e.getMessage(), e);
+                        }
+                        try {
+                            tryCloseCamera(cameraId);
+                        } catch (Exception e) {
+                            log.warn("[AUTO_STOP][SOURCE_DEAD] 关闭摄像头失败: cameraId={}, {}", cameraId, e.getMessage());
+                        }
+                    }, "AutoStop-SourceDead-" + taskId).start();
+                    return;
                 }
 
-                // --- 2) URL有效但长期无有效帧：连续 timeoutMs 无有效帧 => 停止 ---
-                if (idleStopEnabled) {
-                    long noValidFrameMs = pipelineOrchestrator.getNoValidFrameDurationMs(taskId);
-                    if (noValidFrameMs >= idleStopTimeoutMs) {
-                        // 要求“URL有效”：至少成功连接过一次，并且当前不是‘连续打开失败’状态
-                        long lastConnectOk = pipelineOrchestrator.getLastConnectOkEpochMs(taskId);
-                        boolean urlLooksValid = lastConnectOk > 0 && (!openFailStopEnabled || openFailCount <= 0);
-
-                        if (!urlLooksValid) {
-                            // 尚未成功连接（或正在持续打开失败），交给URL失效逻辑处理
-                            return;
-                        }
-
-                        boolean first = pipelineOrchestrator.markAutoStopTriggered(taskId);
-                        if (!first) {
-                            return;
-                        }
-                        log.warn("[AUTO_STOP][NO_FRAME] taskId={}, cameraId={}, noValidFrameMs={}>= {}, 将停止任务并关闭摄像头", taskId, cameraId, noValidFrameMs, idleStopTimeoutMs);
-                        new Thread(() -> {
-//                            try {
-//                                stopProcessVideo(taskId);
-//                            } catch (Exception e) {
-//                                log.error("[AUTO_STOP][NO_FRAME] 停止任务失败: taskId={}, {}", taskId, e.getMessage(), e);
-//                            }
-                            try {
-                                tryCloseCamera(cameraId);
-                            } catch (Exception e) {
-                                log.warn("[AUTO_STOP][NO_FRAME] 关闭摄像头失败: cameraId={}, {}", cameraId, e.getMessage());
-                            }
-                        }, "AutoStop-NoFrame-" + taskId).start();
+                // 可选兜底：源流并未处于重连/死源状态，但长时间没有有效帧，则执行空闲关闭。
+                if (idleStopEnabled && noValidFrameMs >= idleStopTimeoutMs) {
+                    long lastConnectOk = pipelineOrchestrator.getLastConnectOkEpochMs(taskId);
+                    boolean urlLooksValid = lastConnectOk > 0 && !sourceLost && !sourceDead && (!openFailStopEnabled || openFailCount <= 0);
+                    if (!urlLooksValid) {
+                        return;
                     }
+
+                    boolean first = pipelineOrchestrator.markAutoStopTriggered(taskId);
+                    if (!first) {
+                        return;
+                    }
+                    log.warn("[AUTO_STOP][NO_FRAME_IDLE] taskId={}, cameraId={}, noValidFrameMs={}>= {}, noAnyFrameMs={}, 将关闭摄像头",
+                        taskId, cameraId, noValidFrameMs, idleStopTimeoutMs, noAnyFrameMs);
+                    new Thread(() -> {
+                        try {
+                            tryCloseCamera(cameraId);
+                        } catch (Exception e) {
+                            log.warn("[AUTO_STOP][NO_FRAME_IDLE] 关闭摄像头失败: cameraId={}, {}", cameraId, e.getMessage());
+                        }
+                    }, "AutoStop-NoFrame-" + taskId).start();
                 }
             } catch (Exception e) {
                 log.debug("[AUTO_STOP] monitor tick error: taskId={}, {}", taskId, e.getMessage());

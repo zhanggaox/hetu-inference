@@ -63,7 +63,31 @@ public class OpenApiController {
      */
     @GetMapping("/engine-info")
     public R<EngineInfoVo> queryEngineInfo() {
-        return R.ok(EngineInfoVo.builder().engineId(engineProperties.getId()).engineName(engineProperties.getName()).build());
+        // 检测是否包含 VLLM Vision Agent 模块
+        boolean supportLlm = isVllmVisionAgentAvailable();
+        
+        return R.ok(EngineInfoVo.builder()
+            .engineId(engineProperties.getId())
+            .engineName(engineProperties.getName())
+            .supportLlm(supportLlm)
+            .build());
+    }
+
+    /**
+     * 检测 VLLM Vision Agent 模块是否可用
+     * 通过检查特定类是否存在来判断
+     *
+     * @return true-模块存在, false-模块不存在
+     */
+    private boolean isVllmVisionAgentAvailable() {
+        try {
+            // 尝试加载 VLLM Vision Agent 模块中的特征类
+            Class.forName("org.dromara.visionagent.controller.VLLMOpenApiController");
+            return true;
+        } catch (ClassNotFoundException e) {
+            // 类不存在，说明模块未引入
+            return false;
+        }
     }
 
 

@@ -111,4 +111,12 @@ public interface IModelVersionService {
      * @return 模型版本列表
      */
     TableDataInfo<ModelVersionVo> queryPageList(ModelVersionBo bo, PageQuery pageQuery);
+
+    /**
+     * 根据模型ID查询模型版本（返回第一个）
+     *
+     * @param modelId 模型ID
+     * @return 模型版本
+     */
+    ModelVersionVo getByModelId(Long modelId);
 }

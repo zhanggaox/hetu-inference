@@ -9,6 +9,7 @@ import org.dromara.ai.domain.vo.CameraVo;
 import org.dromara.ai.domain.vo.ResultCallBackVo;
 import org.dromara.ai.event.StaticAnalysisFinishEvent;
 import org.dromara.ai.service.ICameraService;
+import org.dromara.common.core.utils.StringUtils;
 import org.dromara.common.json.utils.JsonUtils;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
@@ -37,14 +38,16 @@ public class StaticAnalysisFinishEventListener {
         ResultCallBackVo callBack = new ResultCallBackVo();
         HttpResponse response = null;
         try {
-            // 组装回调数据
-            callBack.setEngineId(engineProperties.getId());
-            callBack.setCameraId(cameraVo.getCameraId());
-            callBack.setHetuStaticAnalysisFinish(true);
+            if (StringUtils.isNotBlank(cameraVo.getCallbackUrl())) {
+                // 组装回调数据
+                callBack.setEngineId(engineProperties.getId());
+                callBack.setCameraId(cameraVo.getCameraId());
+                callBack.setHetuStaticAnalysisFinish(true);
 
-            log.info("批处理任务结束，异步回调下游: cameraId = {}, taskId = {}, callBackUrl = {}", cameraVo.getCameraId(), taskId, cameraVo.getCallbackUrl());
+                log.info("批处理任务结束，异步回调下游: cameraId = {}, taskId = {}, callBackUrl = {}", cameraVo.getCameraId(), taskId, cameraVo.getCallbackUrl());
 
-            response = HttpUtil.createPost(cameraVo.getCallbackUrl()).body(JsonUtils.toJsonString(callBack)).timeout(-1).execute();
+                response = HttpUtil.createPost(cameraVo.getCallbackUrl()).body(JsonUtils.toJsonString(callBack)).timeout(-1).execute();
+            }
 
         } catch (Exception e) {
             log.error("批处理任务结束，异步回调下游失败: cameraId = {}, taskId = {}", cameraVo.getCameraId(), taskId, e);

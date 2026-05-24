@@ -22,4 +22,5 @@ public class AiVideoNotificationMessage {
     private byte[] imageBytes;
     private byte[] traceabilityImage;
     private Integer frameNumber;
+    private Long batchTaskItemId;
 }

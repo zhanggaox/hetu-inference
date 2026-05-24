@@ -347,7 +347,12 @@ public class AiImageNotificationConsumer implements EnvironmentAware {
 
                     // 异步通知
                     if (!originalResult.getBoxes().isEmpty()) {
-                        notificationService.notifyDownstream(task);
+                        // 批量静态分析中的图片，使用专用回调方法
+                        if (task.getBatchTaskItemId() != null) {
+                            notificationService.notifyDownstreamForBatchAnalysis(task);
+                        } else {
+                            notificationService.notifyDownstream(task);
+                        }
                     } else {
                         imageProcessingTaskMapper.update(null,
                             Wrappers.<ImageProcessingTask>lambdaUpdate()

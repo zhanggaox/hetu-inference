@@ -107,6 +107,21 @@ public class VllmDetectTask  implements Serializable {
     private Integer errorCount;
 
     /**
+     * 用户选择的标签列表（JSON格式）
+     */
+    private String selectedTags;
+
+    /**
+     * 回调结果（JSON格式）
+     */
+    private String callbackResult;
+
+    /**
+     * 响应结果（JSON格式）
+     */
+    private String responseResult;
+
+    /**
      * 任务完成时间
      */
     private Date completeTime;

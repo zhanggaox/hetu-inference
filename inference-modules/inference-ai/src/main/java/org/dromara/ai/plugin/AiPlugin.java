@@ -65,10 +65,12 @@ public abstract class AiPlugin {
      */
     public ProcessingResult postProcessingHandle(String cameraId, Long taskId, AnalysisResultVo originalResult, ByteArrayInputStream bais, byte[] traceabilityImageBytes, Integer frameNumber) {
         ProcessingResult processingResult = new ProcessingResult();
-        // 根据能力合并结果（Server -> Ability）
-        AnalysisResultVo analysisResult = mergeDrawResultService.mergeImageResultsByCapability(originalResult, cameraId);
+
+        // 先根据能力合并结果（Server -> Ability），确保 className 是能力名
+        AnalysisResultVo mergedResult = mergeDrawResultService.mergeImageResultsByCapability(originalResult, cameraId);
+
         CameraVo camera = cameraService.getCameraById(cameraId);
-        if (analysisResult != null && !analysisResult.getBoxes().isEmpty()) {
+        if (mergedResult != null && !mergedResult.getBoxes().isEmpty()) {
             try {
                 BufferedImage image = ImageIO.read(bais);
                 if (image == null) {
@@ -85,12 +87,12 @@ public abstract class AiPlugin {
                 // 根据能力绘制图，并按照场景 ID 和能力名称绘制标签，包含多边形和掩码
                 processingResult.setProcessedImage(mergeDrawResultService.drawBounding(
                     processingResult.getImage(),
-                    analysisResult,
+                    mergedResult,  // ← 使用合并后的结果
                     Boolean.TRUE.equals(camera.getIsPoly()),
                     Boolean.TRUE.equals(camera.getIsMask()),
                     true));
 
-                processingResult.setAnalysisResult(analysisResult);
+                processingResult.setAnalysisResult(mergedResult);  // ← 使用合并后的结果
 
                 processingResult.setCallBack(true);
                 processingResult.setHasResult(true);

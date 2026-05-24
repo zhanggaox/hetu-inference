@@ -22,6 +22,11 @@ public class AlgoGrpcProperties {
      */
     private Server algorithm;
 
+    /**
+     * PtTest Grpc服务地址
+     */
+    private Server ptTest;
+
     @Data
     public static class Server {
         private String host;

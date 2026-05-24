@@ -305,6 +305,8 @@ algorithm:
   analysis-batch-size: 10
   plugin-dir: /home/hetu/inference/service/hetu-inference/resource/plugins
   model-dir: /home/hetu/inference/service/hetu-inference/resource/models
+  grpc-model-config-path: /home/hetu/inference/service/ai-service/configs/models.yml
+  grpc-model-exec-command: /usr/bin/docker,restart,ai-service
   max-concurrent-tasks: 8
   available-gpus: 1
   redis-processed-ttl: 180
@@ -337,9 +339,25 @@ algorithm:
         probesize: 32
       grab:
         restart-on-slow-ms: 800
+      first-frame:
+        grace-timeout-ms: 12000
       reconnect:
-        base-backoff-ms: 500
-        max-backoff-ms: 5000
+        base-backoff-ms: 500 # 每次重连失败后的基础退避时间是 500 毫秒
+        max-backoff-ms: 5000 # 单次重连失败后的等待时间，最大不要超过 5000 毫秒
+      recovery-warmup-ms: 6000
+      no-frame:
+        reconnect-timeout-ms: 5000 # 连续 5000 毫秒没有收到任何新帧
+      fast-fail:
+        enabled: true
+        slow-grab:
+          soft-ms: 3000
+          soft:
+            max-consecutive: 2
+          hard-ms: 6000
+      suspect:
+        no-valid-frame-timeout-ms: 2000
+      invalid-frame:
+        max-consecutive: 2
     sample:
       interval-frames: 10
     push:
@@ -357,6 +375,9 @@ algorithm:
         log:
           enabled: false     # 推流线程周期性日志容易造成 I/O 卡顿
           interval-ms: 30000
+      stop-repeat-when-no-fresh-base-frame:
+        enabled: true
+        ms: 2000
     overlay: # 叠框，框保持
       strict-frame-binding: true
       exact:
@@ -403,7 +424,7 @@ algorithm:
       check-interval-ms: 30000
       open-fail:
         enabled: true
-        max-failures: 5             # URL失效/重连失败连续5次 -> 停止
+        max-failures: 10             # URL失效/重连失败连续5次 -> 停止
         check-interval-ms: 2000
     plugin:
       matpool:
@@ -414,13 +435,7 @@ algorithm:
       - ASCEND
       - CUDA
       - CPU
-    cuda-device-id: 1
-    ascend-device-id: 0
     inference-warn-threshold-ms: 100
-    instances-per-device: 1  # 每个设备实例数
-    enable-multi-card: false  # 启用多卡（默认单卡）
-    session:
-      memory-pattern: false  # 启用内存模式
   video:
     backend: auto     # auto | javacv | ascend-cli
   ffmpeg-ascend:
@@ -459,3 +474,13 @@ plugin:
   cyanobacteria:
     # 掩膜比例阈值
     mask-ratio-threshold: 0.15
+
+train:
+  data-reflow:
+    base-path: /aidata/result
+    cron: "0 0 6 * * ?"
+    enabled: true
+    download-timeout: 30
+    thread-pool-size: 4
+    max-retry-count: 3
+    retry-interval-minutes: 30

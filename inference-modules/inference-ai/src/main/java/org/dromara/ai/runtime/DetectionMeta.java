@@ -88,6 +88,11 @@ public class DetectionMeta {
         private String label;
         private String rgb;  // 颜色 "0,255,0"
 
+        /**
+         * 场景ID（用于按场景去重配置）
+         */
+        private Long sceneId;
+
         public BBox(float x1, float y1, float x2, float y2,
                     float confidence, String label, String rgb) {
             this.trackId = null;
@@ -98,6 +103,7 @@ public class DetectionMeta {
             this.confidence = confidence;
             this.label = label;
             this.rgb = rgb;
+            this.sceneId = null;
         }
     }
 
@@ -124,7 +130,7 @@ public class DetectionMeta {
         List<BBox> boxes = new ArrayList<>();
         if (result.getBoxes() != null) {
             for (AnalysisResultVo.BBox box : result.getBoxes()) {
-                boxes.add(new BBox(
+                BBox detectionBox = new BBox(
                     box.getX1(),
                     box.getY1(),
                     box.getX2(),
@@ -132,7 +138,10 @@ public class DetectionMeta {
                     box.getConfidence(),
                     box.getClassName(),
                     box.getRgb()  // 使用server配置的rgb
-                ));
+                );
+                // 设置场景ID（用于按场景去重配置）
+                detectionBox.setSceneId(box.getSceneId());
+                boxes.add(detectionBox);
             }
         }
         meta.setBoxes(boxes);

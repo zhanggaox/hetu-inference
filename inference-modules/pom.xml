@@ -18,6 +18,7 @@
         <module>inference-ai</module>
         <module>inference-plugins</module>
         <module>inference-vllm</module>
+        <module>inference-train</module>
     </modules>
 
     <artifactId>inference-modules</artifactId>

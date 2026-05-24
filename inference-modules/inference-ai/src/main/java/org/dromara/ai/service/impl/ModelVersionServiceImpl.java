@@ -9,8 +9,10 @@ import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.dromara.ai.domain.ModelVersion;
+import org.dromara.ai.domain.ModelVersionCondition;
 import org.dromara.ai.domain.bo.ModelVersionBo;
 import org.dromara.ai.domain.vo.ModelVersionVo;
+import org.dromara.ai.domain.vo.ModelVo;
 import org.dromara.ai.enumeration.ModelVersionStatus;
 import org.dromara.ai.mapper.ModelVersionMapper;
 import org.dromara.ai.onnx.OnnxInferenceEngine;
@@ -29,10 +31,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.yaml.snakeyaml.DumperOptions;
+import org.yaml.snakeyaml.Yaml;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.io.IOException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -54,7 +64,10 @@ public class ModelVersionServiceImpl implements IModelVersionService {
     private String modelDir;
     @Value("${algorithm.onnx.enabled:true}")
     private Boolean onnxEnable;
-
+    @Value("${algorithm.grpc-model-config-path:/home/hetu/inference/service/ai-service/configs/models.yml}")
+    private String modelConfigPath;
+    @Value("${algorithm.grpc-model-exec-command:/usr/bin/docker,restart,ai-service}")
+    private List<String> modelExecCommand;
 
     @PostConstruct
     public void hotLoad() {
@@ -353,7 +366,10 @@ public class ModelVersionServiceImpl implements IModelVersionService {
                 onnxInferenceEngine.warmupModel(onnxModelSession);
                 log.info("ONNX模型热加载成功: version={}, path={}", modelVersion.getVersion(), modelVersion.getPath());
             } else {
-                // todo grpc部署
+                // grpc部署,模型自动部署,修改配置文件,重启算法服务
+                updateModelConfigAndRestart(modelVersion, true);
+                // 更新模型启用版本列表
+                modelService.addModelEnableVersion(modelVersion.getModelId(), mvId);
             }
 
             modelVersion.setEnable(ModelVersionStatus.DEPLOYED);
@@ -390,7 +406,10 @@ public class ModelVersionServiceImpl implements IModelVersionService {
                 onnxInferenceEngine.unloadModel(modelVersion.getVersion());
                 log.info("ONNX模型卸载成功: version={}", modelVersion.getVersion());
             } else {
-                // todo grpc卸载
+                // grpc卸载,模型自动卸载,修改配置文件,重启算法服务
+                updateModelConfigAndRestart(modelVersion, false);
+                // 更新模型启用版本列表
+                modelService.removeModelEnableVersion(modelVersion.getModelId(), mvId);
             }
 
             modelVersion.setEnable(ModelVersionStatus.NOT_DEPLOYED);
@@ -472,5 +491,153 @@ public class ModelVersionServiceImpl implements IModelVersionService {
         lqw.eq(StringUtils.isNotBlank(modelVersionBo.getVersion()), ModelVersion::getVersion, modelVersionBo.getVersion());
         lqw.eq(Objects.nonNull(modelVersionBo.getEnable()), ModelVersion::getEnable, modelVersionBo.getEnable());
         return lqw.orderByDesc(ModelVersion::getCreateTime);
+    }
+
+    /**
+     * 更新模型配置并重启算法服务
+     *
+     * @param modelVersion 模型版本信息
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateModelConfigAndRestart(ModelVersion modelVersion, boolean isAdd) {
+        try {
+            ModelVo modelVo = modelService.selectModelById(modelVersion.getModelId());
+            ModelVersionCondition condition = JsonUtils.parseObject(modelVersion.getModelConfig(), ModelVersionCondition.class);
+
+            // 读取并解析 models.yml 文件（保持原有格式）
+            String configFileContent = readConfigFileAsString(modelConfigPath);
+            Yaml yaml = new Yaml();
+            Map<String, Object> config = yaml.load(configFileContent);
+
+            // 更新配置中的模型路径等信息
+            Map<String, Object> models = (Map<String, Object>) config.get("models");
+            if (!isAdd) {
+                models.remove(modelVersion.getVersion());
+            } else {
+                // 构建模型配置
+                Map<String, Object> modelConfig = buildModelConfig(modelVersion, modelVo, condition);
+                models.put(modelVersion.getVersion(), modelConfig);
+            }
+
+            // 使用自定义格式写回配置文件
+            writeConfigFileWithFormatting(modelConfigPath, config);
+
+            // 执行重启命令
+            restartAlgorithmService();
+
+        } catch (Exception e) {
+            log.error("更新模型配置或重启服务失败: {}", e.getMessage(), e);
+            e.printStackTrace();
+            throw new RuntimeException("模型版本操作失败", e);
+        }
+    }
+
+
+    /**
+     * 读取配置文件为字符串，保持原始格式
+     */
+    private String readConfigFileAsString(String filePath) throws IOException {
+        StringBuilder content = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(filePath))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                content.append(line).append("\n");
+            }
+        }
+        return content.toString();
+    }
+
+    /**
+     * 构建模型配置映射
+     */
+    private Map<String, Object> buildModelConfig(ModelVersion modelVersion, ModelVo modelVo, ModelVersionCondition condition) {
+        Map<String, Object> defaultParams = new HashMap<>();
+        if (modelVersion.getModelConfig() != null) {
+            defaultParams = JsonUtils.parseObject(modelVersion.getModelConfig(), Map.class);
+        } else {
+            // 兼容旧数据
+            defaultParams = Map.of(
+                "imgsz", condition.getImgsz(),
+                "conf", condition.getConf(),
+                "iou", condition.getIou(),
+                "half", condition.getHalf(),
+                "use_track", condition.getUseTrack(),
+                "tracker", condition.getTracker()
+            );
+        }
+
+        // 解析 stream_config JSON 字段
+        Map<String, Object> streamParams = new HashMap<>();
+        if (modelVersion.getStreamConfig() != null) {
+            streamParams = JsonUtils.parseObject(modelVersion.getStreamConfig(), Map.class);
+        } else {
+            // 默认流式配置
+            streamParams = Map.of(
+                "conf", 0.45,
+                "imgsz", 640
+            );
+        }
+
+        return Map.of(
+            "path", modelVersion.getPath(),
+            "task_type", modelVo.getType().getValue(),
+            "device", modelVersion.getDevice(),
+            "default_params", defaultParams,
+            "stream", streamParams
+        );
+    }
+
+    /**
+     * 使用格式化方式写入配置文件
+     */
+    private void writeConfigFileWithFormatting(String filePath, Map<String, Object> config) throws IOException {
+        DumperOptions options = new DumperOptions();
+        options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK); // 使用块样式
+        options.setIndent(2); // 设置缩进
+        options.setPrettyFlow(true); // 美化输出
+        options.setCanonical(false); // 不使用规范格式
+
+        Yaml yaml = new Yaml(options);
+
+        try (FileWriter writer = new FileWriter(filePath)) {
+            yaml.dump(config, writer);
+        }
+    }
+
+    /**
+     * 重启算法服务
+     */
+    private void restartAlgorithmService() {
+        try {
+            // 执行重启命令
+            ProcessBuilder processBuilder = new ProcessBuilder(modelExecCommand);
+            Process process = processBuilder.start();
+
+            // 等待命令执行完成
+            int exitCode = process.waitFor();
+            if (exitCode != 0) {
+                log.error("重启算法服务失败，退出码: {}", exitCode);
+                throw new RuntimeException("服务重启失败");
+            }
+
+            log.info("算法服务重启成功");
+        } catch (Exception e) {
+            log.error("重启算法服务异常: {}", e.getMessage(), e);
+            throw new RuntimeException("服务重启异常", e);
+        }
+    }
+
+    /**
+     * 根据模型ID查询模型版本（返回第一个）
+     *
+     * @param modelId 模型ID
+     * @return 模型版本
+     */
+    @Override
+    public ModelVersionVo getByModelId(Long modelId) {
+        LambdaQueryWrapper<ModelVersion> lqw = new LambdaQueryWrapper<>();
+        lqw.eq(ModelVersion::getModelId, modelId);
+        lqw.last("limit 1");
+        return baseMapper.selectVoOne(lqw);
     }
 }

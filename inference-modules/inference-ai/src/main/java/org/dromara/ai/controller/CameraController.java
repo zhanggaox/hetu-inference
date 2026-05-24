@@ -24,7 +24,7 @@ import java.util.List;
 @Slf4j
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/open-api/cameras")
+@RequestMapping("/cameras")
 public class CameraController {
     private final ICameraService cameraService;
 
@@ -32,7 +32,7 @@ public class CameraController {
      * 创建或更新摄像头配置
      */
     @PostMapping("/config-camera")
-    public R<CameraVo> saveCamera(CameraBo camera) {
+    public R<CameraVo> saveCamera(@Validated @RequestBody CameraBo camera) {
         return R.ok(cameraService.saveOrUpdateCamera(camera));
     }
 

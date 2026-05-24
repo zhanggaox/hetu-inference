@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package org.dromara.ai.pttest;
+
+option java_package = "org.dromara.ai.pttest";
+option java_outer_classname = "PtTestCallbackProto";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PT权重测试回调服务（供 Python 侧调用）
+// Python 处理完每个文件或全部完成后，主动回调 Java 服务
+// ─────────────────────────────────────────────────────────────────────────────
+service PtTestCallbackService {
+    // 单个文件处理完成回调
+    rpc OnFileCompleted(FileCompletedRequest) returns (FileCompletedResponse) {}
+    
+    // 全部文件处理完成回调
+    rpc OnTaskCompleted(TaskCompletedRequest) returns (TaskCompletedResponse) {}
+    
+    // 任务失败回调
+    rpc OnTaskFailed(TaskFailedRequest) returns (TaskFailedResponse) {}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 单个文件完成请求
+// ─────────────────────────────────────────────────────────────────────────────
+message FileCompletedRequest {
+    string task_id         = 1;  // 任务ID（Java侧生成）
+    string file_path       = 2;  // 处理的文件路径
+    string status          = 3;  // "ok" 或 "error"
+    int32  gpu_id          = 4;  // 使用的GPU编号（CPU时为-1）
+    int32  total_detections = 5; // 检测到的目标总数
+    float  elapsed_seconds = 6;  // 推理耗时（秒）
+    string error_message   = 7;  // 错误信息（仅status=="error"时有值）
+    int32  total_files     = 8;  // 总文件数
+    int32  processed_files = 9;  // 已处理文件数
+    string detection_json  = 10; // 检测结果JSON详情（可选）
+}
+
+message FileCompletedResponse {
+    bool   success = 1;  // 是否接收成功
+    string message = 2;  // 响应消息
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 任务完成请求
+// ─────────────────────────────────────────────────────────────────────────────
+message TaskCompletedRequest {
+    string task_id       = 1;  // 任务ID
+    string output_dir    = 2;  // 输出目录路径
+    string summary_json  = 3;  // 完整推理结果JSON字符串
+    float  elapsed_seconds = 4; // 总耗时（秒）
+    int32  total_files   = 5;  // 总文件数
+    int32  success_files = 6;  // 成功文件数
+    int32  failed_files  = 7;  // 失败文件数
+}
+
+message TaskCompletedResponse {
+    bool   success = 1;
+    string message = 2;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 任务失败请求
+// ─────────────────────────────────────────────────────────────────────────────
+message TaskFailedRequest {
+    string task_id       = 1;  // 任务ID
+    string error_message = 2;  // 错误描述
+    string error_detail  = 3;  // 详细错误堆栈（可选）
+}
+
+message TaskFailedResponse {
+    bool   success = 1;
+    string message = 2;
+}

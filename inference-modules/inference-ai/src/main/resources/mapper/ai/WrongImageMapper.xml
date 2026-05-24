@@ -11,7 +11,9 @@
         <result column="update_time" property="updateTime"/>
         <result column="image_url" property="imageUrl"/>
         <result column="scene_id_list" property="sceneIdList" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
+        <result column="scene_name_list" property="sceneNameList" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
         <result column="model_version_id_list" property="modelVersionIdList" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
+        <result column="model_version_name_list" property="modelVersionNameList" typeHandler="com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"/>
     </resultMap>
     <select id="listPage" resultMap="wrongImageVoMap">
         SELECT
@@ -22,7 +24,17 @@
         awi.model_version_id_list,
         so.url as image_url,
         awi.create_time,
-        awi.update_time
+        awi.update_time,
+        (
+            SELECT JSON_ARRAYAGG(s.name)
+            FROM ai_scene s
+            WHERE JSON_CONTAINS(awi.scene_id_list, CAST(s.scene_id AS JSON))
+        ) as scene_name_list,
+        (
+            SELECT JSON_ARRAYAGG(mv.version)
+            FROM ai_model_version mv
+            WHERE JSON_CONTAINS(awi.model_version_id_list, CAST(mv.mv_id AS JSON))
+        ) as model_version_name_list
         FROM ai_wrong_image  awi left join sys_oss so
         on awi.image_oss_id = so.oss_id
         <where>
@@ -45,6 +57,10 @@
 
             <if test="bo.sceneId != null">
                 AND JSON_CONTAINS(scene_id_list, CAST(#{bo.sceneId} AS JSON))
+            </if>
+
+            <if test="bo.sampleType != null">
+                AND awi.sample_type = #{bo.sampleType.code}
             </if>
         </where>
         ORDER BY awi.create_time DESC
@@ -70,6 +86,9 @@
             </if>
             <if test="bo.sceneId != null">
                 AND JSON_CONTAINS(scene_id_list, CAST(#{bo.sceneId} AS JSON))
+            </if>
+            <if test="bo.sampleType != null">
+                AND awi.sample_type = #{bo.sampleType.code}
             </if>
         </where>
     </select>

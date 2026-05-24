@@ -23,6 +23,7 @@ import org.dromara.common.redis.utils.RedisUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -164,7 +165,7 @@ public class AbilityServiceImpl implements IAbilityService {
         lqw.eq(AbilityServer::getAbilityId, abilityId);
         List<AbilityServerVo> serverVos = abilityServerMapper.selectVoList(lqw);
 
-        RedisUtils.setCacheObject(key, serverVos);
+        RedisUtils.setCacheObject(key, serverVos, Duration.ofSeconds(60));
 
         return serverVos;
     }

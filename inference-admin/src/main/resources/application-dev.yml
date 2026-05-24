@@ -54,7 +54,7 @@ spring:
           driverClassName: com.mysql.cj.jdbc.Driver
           # jdbc 所有参数配置参考 https://lionli.blog.csdn.net/article/details/122018562
           # rewriteBatchedStatements=true 批处理优化 大幅提升批量插入更新删除性能(对数据库有性能损耗 使用批量操作应考虑性能问题)
-          url: jdbc:mysql://192.168.1.253:3306/hetu_inference_test?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&useSSL=true&serverTimezone=GMT%2B8&autoReconnect=true&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true
+          url: jdbc:mysql://192.168.1.247:3306/hetu_inference?useUnicode=true&characterEncoding=utf8&zeroDateTimeBehavior=convertToNull&useSSL=true&serverTimezone=GMT%2B8&autoReconnect=true&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true
           username: root
           password: muniu@2022
 #        # 从库数据源
@@ -99,7 +99,7 @@ spring:
         # 多久检查一次连接的活性
         keepaliveTime: 30000
   flyway:
-    enabled: false
+    enabled: true
     baseline-version: 1.0
     baseline-on-migrate: true
     locations: classpath:/db/migration
@@ -302,6 +302,8 @@ algorithm:
   analysis-batch-size: 10
   plugin-dir: F:\testaictrl\plugin
   model-dir: F:\testaictrl\models
+  grpc-model-config-path: /home/hetu/inference/service/ai-service/configs/models.yml
+  grpc-model-exec-command: /usr/bin/docker,restart,ai-service
   runtime:
     ring:
       capacity: 120       # 环形缓冲池大小
@@ -330,9 +332,25 @@ algorithm:
         probesize: 32
       grab:
         restart-on-slow-ms: 800
+      first-frame:
+        grace-timeout-ms: 12000
       reconnect:
-        base-backoff-ms: 500
-        max-backoff-ms: 5000
+        base-backoff-ms: 500 # 每次重连失败后的基础退避时间是 500 毫秒
+        max-backoff-ms: 5000 # 单次重连失败后的等待时间，最大不要超过 5000 毫秒
+      recovery-warmup-ms: 6000
+      no-frame:
+        reconnect-timeout-ms: 5000 # 连续 5000 毫秒没有收到任何新帧
+      fast-fail:
+        enabled: true
+        slow-grab:
+          soft-ms: 3000
+          soft:
+            max-consecutive: 2
+          hard-ms: 6000
+      suspect:
+        no-valid-frame-timeout-ms: 2000
+      invalid-frame:
+        max-consecutive: 2
     sample:
       interval-frames: 6
     push:
@@ -350,6 +368,9 @@ algorithm:
         log:
           enabled: false     # 推流线程周期性日志容易造成 I/O 卡顿
           interval-ms: 30000
+      stop-repeat-when-no-fresh-base-frame:
+        enabled: true
+        ms: 2000
     overlay: # 叠框，框保持
       strict-frame-binding: true
       exact:
@@ -396,7 +417,7 @@ algorithm:
       check-interval-ms: 30000
       open-fail:
         enabled: true
-        max-failures: 5             # URL失效/重连失败连续5次 -> 停止
+        max-failures: 10             # URL失效/重连失败连续10次 -> 停止
         check-interval-ms: 2000
     plugin:
       matpool:
@@ -404,16 +425,10 @@ algorithm:
   onnx:
     enabled: true  # 默认启用,不启用则采用Grpc远程调用python推理接口
     ep-preference:
-      - ASCEND
+      # - ASCEND
       - CUDA
       - CPU
-    cuda-device-id: 0
-    ascend-device-id: 0
     inference-warn-threshold-ms: 100
-    instances-per-device: 1  # 每个设备实例数
-    enable-multi-card: false  # 启用多卡（默认单卡）
-    session:
-      memory-pattern: false  # 启用内存模式
   video:
     backend: auto     # auto | javacv | ascend-cli
   ffmpeg-ascend:
@@ -433,14 +448,25 @@ algorithm:
     # ffmpeg 日志级别：quiet|panic|fatal|error|warning|info|verbose|debug
     loglevel: warning
 grpc:
+#  server:
+#    host: 127.0.0.1
+#    port: 50051
   algorithm:
     host: 192.168.1.223
     port: 50051
   vision-agent:
-    host: 192.168.1.253
+    host: 127.0.0.1
     port: 50052
+  pt-test:
+    host: 192.168.1.253
+    port: 50059
+
+pt-test:
+  default-model-dir: E:\temp
+
+
 public-network:
-  minio: 192.168.1.223:9000
+  minio: 192.168.1.247:9000
   m7s:
     ip: 192.168.1.223
     port: 18080
@@ -452,3 +478,19 @@ plugin:
   cyanobacteria:
     # 掩膜比例阈值
     mask-ratio-threshold: 0.15
+
+# 视频文件根目录配置
+video:
+#  root-path: /aidata/  # Linux
+   root-path: E:/  # Windows
+
+train:
+  data-reflow:
+    base-path: E:\videoframetest
+    cron: "0 0 6 * * ?"
+    enabled: false
+    download-timeout: 30
+    thread-pool-size: 4
+    max-retry-count: 3
+    retry-interval-minutes: 30
+

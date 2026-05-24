@@ -21,4 +21,9 @@ public class EngineInfoVo {
      * 引擎名称
      */
     private String engineName;
+
+    /**
+     * 是否支持 Llm
+     */
+    private Boolean supportLlm;
 }

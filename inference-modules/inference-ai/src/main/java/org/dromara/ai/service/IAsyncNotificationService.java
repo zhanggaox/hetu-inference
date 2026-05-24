@@ -21,4 +21,9 @@ public interface IAsyncNotificationService {
      * 视频任务，异步通知下游
      */
     void notifyDownstream(VideoTaskLog task);
+
+    /**
+     * 批量静态分析任务，异步通知下游（统一使用图片任务回调逻辑）
+     */
+    void notifyDownstreamForBatchAnalysis(ImageProcessingTask task);
 }

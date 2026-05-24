@@ -2,7 +2,7 @@
 workdir=$(cd $(dirname $0); pwd)
 #workdir=`eval pwd`
 imgName=inference
-version=1.1.2
+version=2.9.1
 contName=inference
 echo "baseDir: [$workdir]"
 dockerId=`docker ps -a| grep $contName | awk '{print $1}'`
@@ -22,5 +22,6 @@ docker run  --name $contName -dit -p 8880:8880 --restart=always \
 -v $workdir/logs:/logs \
 -v $workdir/config:/config \
 -v /home/hetu/inference/service/hetu-inference:/home/hetu/inference/service/hetu-inference \
+-v /aidata:/aidata \
 $imgName:$version
 docker logs -f $contName

@@ -112,7 +112,8 @@ security:
     - /*/api-docs/**
     - /warm-flow-ui/config
     - /open-api/**
-    - /**
+    - /ws/**
+    - /videos/**
 
 # 多租户配置
 tenant:
@@ -251,7 +252,11 @@ management:
 --- # 默认/推荐使用sse推送
 sse:
   enabled: true
+  # 通用SSE路径
   path: /resource/sse
+  # VLLM视觉检测SSE路径
+  vllm:
+    path: /vllm-detect-task/vision-agent/progress/**
 
 --- # websocket
 websocket:

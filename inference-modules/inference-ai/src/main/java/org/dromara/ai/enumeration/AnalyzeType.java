@@ -12,19 +12,14 @@ import org.dromara.common.core.enums.BaseEnum;
 @Getter
 public enum AnalyzeType implements BaseEnum<Integer> {
     /**
-     * 视频流接入
+     * 静态违规
      */
-    VIDEO_STREAM(0, "视频流"),
+    STATIC_MEDIA(0, "静态违规"),
 
     /**
-     * 图片接入
+     * 动态违规
      */
-    IMAGE(1, "图片"),
-
-    /**
-     * 静态媒体
-     */
-    MEDIA(2, "静态媒体");
+    VIDEO_STREAM(1, "动态违规");
 
     @EnumValue
     @JsonValue

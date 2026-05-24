@@ -1,8 +1,7 @@
 -- 创建数据库
-CREATE
-DATABASE `hetu_inference`
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE `hetu_inference`
+CHARACTER SET utf8mb4
+COLLATE utf8mb4_general_ci;
 
 USE
 `hetu_inference`;

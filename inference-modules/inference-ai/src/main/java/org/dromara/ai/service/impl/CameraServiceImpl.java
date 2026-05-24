@@ -406,15 +406,16 @@ public class CameraServiceImpl implements ICameraService {
         Camera camera = cameraMapper.selectByCameraId(cameraId);
         Assert.notNull(camera, "摄像头不存在: " + cameraId);
 
-        if (enable ? camera.getCameraStatus().getCode() <= 1 : camera.getCameraStatus().equals(CameraStatus.STOPPED)) {
-            return camera.getCameraStatus().getCode() >= 2;
-        }
+//        if (enable ? camera.getCameraStatus().getCode() <= 1 : camera.getCameraStatus().equals(CameraStatus.STOPPED)) {
+//            return camera.getCameraStatus().getCode() >= 2;
+//        }
+
+        taskService.deleteTasksByCameraId(cameraId, null);
 
         if (enable) {
             camera.setCameraStatus(CameraStatus.RUNNING);
             SpringUtils.context().publishEvent(new CameraStreamEvent(cameraId));
         } else {
-            taskService.deleteTasksByCameraId(cameraId, null);
             camera.setCameraStatus(CameraStatus.STOPPED);
         }
         cameraMapper.updateById(camera);
@@ -424,7 +425,10 @@ public class CameraServiceImpl implements ICameraService {
 
     @Override
     public TableDataInfo<CameraVo> queryPageList(CameraBo bo, PageQuery pageQuery) {
-        LambdaQueryWrapper<Camera> lqw = new LambdaQueryWrapper<Camera>().eq(StringUtils.isNotEmpty(bo.getCameraId()), Camera::getCameraId, bo.getCameraId());
+        LambdaQueryWrapper<Camera> lqw = new LambdaQueryWrapper<Camera>()
+            .eq(StringUtils.isNotEmpty(bo.getCameraId()), Camera::getCameraId, bo.getCameraId())
+            .orderByDesc(Camera::getCreateTime);
+
         Page<CameraVo> result = cameraMapper.selectVoPage(pageQuery.build(), lqw);
         return TableDataInfo.build(result);
     }

@@ -85,6 +85,11 @@ public class VideoTaskLog implements Serializable {
     private String originalResult;
 
     /**
+     * 批处理任务ID
+     */
+    private Long batchTaskItemId;
+
+    /**
      * 记录时间
      */
     @TableField(fill = FieldFill.INSERT)

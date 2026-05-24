@@ -1,6 +1,7 @@
 package org.dromara.ai.domain.bo;
 
 import lombok.Data;
+import org.dromara.ai.enumeration.SampleType;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.util.Date;
@@ -30,4 +31,8 @@ public class WrongImageListBo {
      * 图片名称
      */
     private String imageName;
+    /**
+     * 样本类型
+     */
+    private SampleType sampleType;
 }

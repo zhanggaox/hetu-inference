@@ -120,6 +120,48 @@ public class BatchTaskExecutor {
     }
 
     /**
+     * 每5分钟执行一次，检查超时的处理中子项并标记为失败
+     */
+    @Scheduled(fixedRate = 300000)
+    public void checkTimeoutProcessingItems() {
+        log.debug("执行超时处理中子项检查");
+
+        try {
+            // 查询所有处于 PROCESSING 状态且超过10分钟未更新的子项
+            Date timeoutThreshold = new Date(System.currentTimeMillis() - 10 * 60 * 1000); // 10分钟前
+
+            List<BatchStaticTaskItem> timeoutItems = batchItemMapper.selectList(
+                new LambdaQueryWrapper<BatchStaticTaskItem>()
+                    .eq(BatchStaticTaskItem::getItemStatus, BatchTaskStatus.PROCESSING)
+                    .le(BatchStaticTaskItem::getUpdateTime, timeoutThreshold)
+                    .last("limit 50")
+            );
+
+            if (!timeoutItems.isEmpty()) {
+                log.warn("发现 {} 个超时的处理中子项，将标记为失败", timeoutItems.size());
+
+                for (BatchStaticTaskItem item : timeoutItems) {
+                    try {
+                        item.setItemStatus(BatchTaskStatus.FAILED);
+                        item.setErrorMessage("处理超时（超过10分钟未完成）");
+                        batchItemMapper.updateById(item);
+
+                        log.warn("子项标记为失败: itemId={}, fileName={}, updateTime={}",
+                            item.getItemId(), item.getFileName(), item.getUpdateTime());
+
+                        // 更新父任务状态
+                        batchAnalysisService.checkAndUpdateBatchTaskStatus(item.getBatchTaskId());
+                    } catch (Exception e) {
+                        log.error("标记超时子项失败: itemId={}", item.getItemId(), e);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("超时子项检查异常", e);
+        }
+    }
+
+    /**
      * 每分钟执行一次，重试失败的子任务
      */
     @Scheduled(fixedRate = 60000)

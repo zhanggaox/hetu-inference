@@ -37,8 +37,18 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class SecurityConfig implements WebMvcConfigurer {
 
     private final SecurityProperties securityProperties;
+    
+    /**
+     * 默认SSE路径（通用）
+     */
     @Value("${sse.path}")
     private String ssePath;
+    
+    /**
+     * VLLM视觉检测SSE路径
+     */
+    @Value("${sse.vllm.path:/vllm-detect-task/vision-agent/progress/**}")
+    private String vllmSsePath;
 
     /**
      * 注册sa-token的拦截器
@@ -79,7 +89,8 @@ public class SecurityConfig implements WebMvcConfigurer {
             })).addPathPatterns("/**")
             // 排除不需要拦截的路径
             .excludePathPatterns(securityProperties.getExcludes())
-            .excludePathPatterns(ssePath);
+            .excludePathPatterns(ssePath)
+            .excludePathPatterns(vllmSsePath);
     }
 
     /**

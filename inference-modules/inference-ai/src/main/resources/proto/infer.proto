@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package infer;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 推理服务
+// RPC 类型：Server Streaming
+//   客户端发送一个 InferRequest，服务端持续推送 InferResponse，
+//   每处理完一个文件推送一条 PROGRESS 消息，
+//   全部完成后推送一条 DONE 消息（含完整 summary_json）。
+// ─────────────────────────────────────────────────────────────────────────────
+service InferService {
+    rpc RunInfer(InferRequest) returns (stream InferResponse) {}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 推理请求
+// ─────────────────────────────────────────────────────────────────────────────
+message InferRequest {
+    // 核心路径
+    string model_path  = 1;   // .pt 权重文件绝对路径
+    string source_dir  = 2;   // 待处理媒体文件夹路径（仅当前层，不递归）
+    string output_dir  = 3;   // 推理结果保存根路径
+
+    // 推理超参数（透传给 model.predict）
+    int32  imgsz       = 4;   // 输入图像尺寸（须为 32 的倍数），例如 1280
+    float  conf        = 5;   // 置信度阈值，范围 (0, 1)，例如 0.5
+    float  iou         = 6;   // NMS IOU 阈值，范围 (0, 1)，例如 0.2
+    int32  max_det     = 7;   // 单帧最多检测目标数，例如 10
+    bool   save        = 8;   // 是否保存带标注的结果图像/视频
+    bool   save_txt    = 9;   // 是否保存 YOLO 格式 .txt 检测结果
+    bool   stream_mode = 10;  // 是否以流式方式逐帧推理（注意：非本 gRPC 的流，
+                              // 而是 ultralytics model.predict 的 stream 参数，
+                              // 避免字段名与 proto 关键字冲突，改名为 stream_mode）
+    bool   verbose     = 11;  // 是否打印逐帧推理日志
+
+    // 视频预处理
+    int32  video_resize_width = 12;  // 视频宽度超过此值时用 FFmpeg 缩小；-1 表示禁用
+
+    // GPU 调度
+    repeated int32 gpu_ids = 13;  // 使用的 GPU 编号列表，例如 [0, 1, 4, 7]
+                                   // 传入空列表时回退到 CPU 推理
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 推理响应（流式，服务端持续推送）
+// ─────────────────────────────────────────────────────────────────────────────
+message InferResponse {
+
+    // 事件类型
+    enum EventType {
+        PROGRESS = 0;  // 单个文件处理完成（每完成一个文件推送一次）
+        DONE     = 1;  // 全部文件处理完成（流的最后一条消息）
+        FATAL    = 2;  // 致命错误（参数校验失败、无可处理文件等）
+    }
+
+    EventType event_type = 1;
+
+    // ── PROGRESS 事件字段 ────────────────────────────────────────────────────
+
+    string file_path         = 2;  // 本次完成的文件路径
+    string status            = 3;  // "ok" 或 "error"
+    int32  gpu_id            = 4;  // 处理该文件的 GPU 编号（CPU 时为 -1）
+    int32  total_detections  = 5;  // 本文件检测到的目标总数
+    float  elapsed_seconds   = 6;  // 本文件的推理耗时（秒）
+    string error_message     = 7;  // 错误信息（仅 status == "error" 时有值）
+
+    // ── 整体进度（每条 PROGRESS 消息都更新） ─────────────────────────────────
+
+    int32  total_files      = 8;   // 本次任务的总文件数
+    int32  processed_files  = 9;   // 已处理完成的文件数（含成功和失败）
+
+    // ── DONE 事件字段（仅最后一条消息填充） ──────────────────────────────────
+
+    string output_dir    = 10;  // 本次推理结果的根目录路径
+    string summary_json  = 11;  // summary.json 的完整 JSON 字符串
+
+    // ── FATAL 事件字段 ────────────────────────────────────────────────────────
+
+    string fatal_message = 12;  // 致命错误描述
+}

@@ -44,9 +44,19 @@ public class WrongImageVo implements Serializable {
     private List<Long> sceneIdList;
 
     /**
+     * 所属场景名称列表
+     */
+    private List<String> sceneNameList;
+
+    /**
      * 所属模型版本列表
      */
     private List<Long> modelVersionIdList;
+
+    /**
+     * 所属模型版本名称列表（版本号）
+     */
+    private List<String> modelVersionNameList;
 
     /**
      * 样本类型

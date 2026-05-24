@@ -1,14 +1,13 @@
 package org.dromara.ai.config;
 
-import org.dromara.ai.InferenceGrpc;
+import infer.InferServiceGrpc;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import org.dromara.ai.InferenceGrpc;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import static org.dromara.ai.InferenceGrpc.newBlockingStub;
 
 /**
  * GrpcConfig
@@ -26,6 +25,7 @@ public class AlgoGrpcConfig {
         this.algoGrpcProperties = algoGrpcProperties;
     }
 
+    // -----------------  algoGrpc  -----------------
     @Bean("algoGrpcChannel")
     public ManagedChannel algoGrpcChannel() {
         return ManagedChannelBuilder.forAddress(algoGrpcProperties.getAlgorithm().getHost(), algoGrpcProperties.getAlgorithm().getPort())
@@ -35,6 +35,24 @@ public class AlgoGrpcConfig {
 
     @Bean
     public InferenceGrpc.InferenceBlockingStub inferenceServiceBlockingStub(@Qualifier("algoGrpcChannel") ManagedChannel grpcChannel) {
-        return newBlockingStub(grpcChannel);
+        return org.dromara.ai.InferenceGrpc.newBlockingStub(grpcChannel);
     }
+
+    // -----------------  end  -----------------
+
+    // -----------------  pt test grpc  -----------------
+
+    @Bean("ptTestGrpcChannel")
+    public ManagedChannel ptTestGrpcChannel() {
+        return ManagedChannelBuilder.forAddress(algoGrpcProperties.getPtTest().getHost(), algoGrpcProperties.getPtTest().getPort())
+            .usePlaintext()
+            .build();
+    }
+
+    @Bean
+    public InferServiceGrpc.InferServiceBlockingStub ptTestServiceBlockingStub(@Qualifier("ptTestGrpcChannel") ManagedChannel grpcChannel) {
+        return infer.InferServiceGrpc.newBlockingStub(grpcChannel);
+    }
+
+    // -----------------  end  -----------------
 }

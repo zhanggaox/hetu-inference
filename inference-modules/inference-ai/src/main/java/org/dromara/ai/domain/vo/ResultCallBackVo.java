@@ -3,6 +3,7 @@ package org.dromara.ai.domain.vo;
 import lombok.Builder;
 import lombok.Data;
 import org.dromara.ai.enumeration.AnalyzeType;
+import org.dromara.ai.enumeration.AuditType;
 
 import java.util.List;
 import java.util.Map;
@@ -73,14 +74,14 @@ public class ResultCallBackVo {
     private String eventTime;
 
     /**
-     * 分析类型 1:图片 0:视频
+     * 分析类型 0:静态 1:动态
      */
     private AnalyzeType analyzeType;
 
     /**
-     * 事件生成类型 1.自动 2.人工
+     * 事件生成类型 0.自动 1.人工
      */
-    private String auditType;
+    private AuditType auditType;
 
     /**
      * 预置位ID

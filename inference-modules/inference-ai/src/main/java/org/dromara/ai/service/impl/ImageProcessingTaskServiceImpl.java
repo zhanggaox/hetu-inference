@@ -254,11 +254,12 @@ public class ImageProcessingTaskServiceImpl implements IImageProcessingTaskServi
 
             // 统一由 AlgorithmService 使用帧聚合器进行推理，并使用 OpenCV+AWT 绘制溯源图
             int rows = algorithmService.processImage(camera, task, originalBytes);
-            if (rows == 0) {
-                task.setTaskStatus(ImageTaskStatus.COMPLETED);
-
-                baseMapper.updateById(task);
-            }
+            
+            // 无论是否检测到目标，只要处理成功就标记为完成
+            task.setTaskStatus(ImageTaskStatus.COMPLETED);
+            baseMapper.updateById(task);
+            
+            log.info("图片处理完成: taskId={}, detectedObjects={}", taskId, rows);
         } catch (Exception e) {
             log.error("图片处理失败: taskId={}", taskId, e);
             handleTaskFailure(task, e);
